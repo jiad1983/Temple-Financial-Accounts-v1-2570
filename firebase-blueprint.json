@@ -41,13 +41,13 @@
         "email": {
           "type": "string",
           "format": "email",
-          "description": "Verified email address of the applicant (PII).",
+          "description": "Verified email address or synthetic username/phone login identifier (<id>@wat.local) of the applicant (PII).",
           "minLength": 3,
           "maxLength": 200
         },
         "displayName": {
           "type": "string",
-          "description": "Google account display name.",
+          "description": "Account display name or contact name.",
           "maxLength": 120
         },
         "templeName": {

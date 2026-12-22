@@ -24,6 +24,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Allows phone/username accounts registered without an email inbox (synthetic @wat.local).
+    // Note: Real email addresses (including bootstrapped admin) ALWAYS still require email_verified == true.
+    function isSyntheticAccount() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.matches('^[a-z0-9._\\-]{3,40}@wat\\.local$');
+    }
+
+    function isActiveIdentity() {
+      return isVerified() || isSyntheticAccount();
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -32,6 +44,7 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    // Admin access STRICTLY requires verified email (never allowed for synthetic or unverified accounts)
     function isBootstrappedAdmin() {
       return isVerified() && request.auth.token.email == 'jiad_1983@hotmail.com';
     }
@@ -42,7 +55,7 @@ service cloud.firestore {
     }
 
     function isApprovedUser(uid) {
-      return isVerified() &&
+      return isActiveIdentity() &&
         exists(/databases/$(database)/documents/registrations/$(uid)) &&
         get(/databases/$(database)/documents/registrations/$(uid)).data.status == 'approved';
     }
@@ -139,11 +152,11 @@ service cloud.firestore {
 
     // ---------- /registrations/{uid} ----------
     match /registrations/{uid} {
-      // PII isolated strictly to verified owner or admin
-      allow get: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      // PII isolated strictly to owner (verified email or synthetic phone/username) or verified admin
+      allow get: if isActiveIdentity() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isActiveIdentity() && existing().ownerId == request.auth.uid);
 
-      allow create: if isVerified() &&
+      allow create: if isActiveIdentity() &&
         isValidId(uid) &&
         isOwner(uid) &&
         isValidRegistration(incoming(), uid) &&
@@ -155,7 +168,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
+      allow update: if isActiveIdentity() &&
         isValidId(uid) &&
         isValidRegistration(incoming(), uid) &&
         incoming().ownerId == existing().ownerId &&
@@ -163,7 +176,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin review actions (approve / reject / suspend / reactivate)
+          // Tier 1: Verified Admin review actions (approve / reject / suspend / reactivate)
           (
             isAdmin() &&
             incoming().reviewedBy == request.auth.uid &&
@@ -194,18 +207,18 @@ service cloud.firestore {
 
     // ---------- /templeWorkspaces/{ownerId} ----------
     match /templeWorkspaces/{ownerId} {
-      // Master Gate: Admin OR owner whose registration status is currently 'approved'
-      allow get: if isVerified() && isValidId(ownerId) && (isAdmin() || (isOwner(ownerId) && isApprovedUser(ownerId)));
+      // Master Gate: Verified Admin OR owner whose registration status is currently 'approved'
+      allow get: if isActiveIdentity() && isValidId(ownerId) && (isAdmin() || (isOwner(ownerId) && isApprovedUser(ownerId)));
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isActiveIdentity() &&
         isValidId(ownerId) &&
         isValidWorkspace(incoming(), ownerId) &&
         incoming().ownerId == ownerId &&
         incoming().updatedAt == request.time &&
         (isAdmin() || (isOwner(ownerId) && isApprovedUser(ownerId)));
 
-      allow update: if isVerified() &&
+      allow update: if isActiveIdentity() &&
         isValidId(ownerId) &&
         isValidWorkspace(incoming(), ownerId) &&
         incoming().ownerId == existing().ownerId &&

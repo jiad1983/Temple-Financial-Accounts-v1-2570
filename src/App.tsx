@@ -47,8 +47,10 @@ import {
   auth,
   checkIsAdmin,
   deleteRegistration,
+  formatAccountIdentifier,
   formatAuthError,
   isQuotaError,
+  isSyntheticEmail,
   loadCloudWorkspace,
   refreshUserVerification,
   resendVerificationEmail,
@@ -269,9 +271,11 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Subscribe to own registration record for verified non-admin signed-in users
+  const isEligibleIdentity = Boolean(user && (emailVerified || isSyntheticEmail(user.email)));
+
+  // Subscribe to own registration record for eligible non-admin signed-in users
   useEffect(() => {
-    if (!authReady || !user || isAdmin || !emailVerified) return;
+    if (!authReady || !user || isAdmin || !isEligibleIdentity) return;
     setMyRegistration(undefined);
     const unsub = subscribeOwnRegistration(
       user.uid,
@@ -284,7 +288,7 @@ export default function App() {
       }
     );
     return unsub;
-  }, [authReady, user, isAdmin, emailVerified]);
+  }, [authReady, user, isAdmin, isEligibleIdentity]);
 
   // Subscribe to all registrations for Admin
   useEffect(() => {
@@ -1264,13 +1268,17 @@ export default function App() {
     }
   };
 
-  const handleEmailSignUp = async (email: string, password: string, displayName: string) => {
+  const handleEmailSignUp = async (identifier: string, password: string, displayName: string) => {
     setAuthLoading(true);
     setAuthError('');
     setAuthNotice('');
     try {
-      const created = await signUpWithEmail(email, password, displayName);
-      setVerifyNotice(`ส่งลิงก์ยืนยันไปยัง ${created.email || email} เรียบร้อยแล้ว`);
+      const created = await signUpWithEmail(identifier, password, displayName);
+      if (!created.isSynthetic) {
+        setVerifyNotice(`ส่งลิงก์ยืนยันไปยัง ${created.displayIdentifier} เรียบร้อยแล้ว`);
+      } else {
+        showToast('สร้างบัญชีเรียบร้อยแล้ว กรุณากรอกข้อมูลสมัครวัด');
+      }
     } catch (err) {
       setAuthError(formatAuthError(err));
     } finally {
@@ -1451,7 +1459,7 @@ export default function App() {
   }
 
   if (user && !isAdmin) {
-    if (!emailVerified) {
+    if (!isEligibleIdentity) {
       return (
         <VerifyEmailView
           user={user}
@@ -1725,7 +1733,7 @@ export default function App() {
             <div className="flex items-center justify-between gap-2 rounded-xl bg-[#f7f2f4] px-2.5 py-2 text-[11px] dark:bg-[#241b20]">
               <div className="min-w-0">
                 <div className="truncate font-semibold text-[#2f1c24] dark:text-white">
-                  {user.email}
+                  {formatAccountIdentifier(user.email)}
                 </div>
                 <div className="flex items-center gap-1 text-[#7a5b68] dark:text-[#b496a2]">
                   <Cloud className="h-3 w-3 shrink-0" />
@@ -2448,7 +2456,9 @@ export default function App() {
                     className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 text-sm font-semibold text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200"
                   >
                     <LogOut className="h-4 w-4" />
-                    <span className="truncate">ออกจากระบบ ({user.email})</span>
+                    <span className="truncate">
+                      ออกจากระบบ ({formatAccountIdentifier(user.email)})
+                    </span>
                   </button>
                 ) : (
                   <button

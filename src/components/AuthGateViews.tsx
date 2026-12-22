@@ -17,12 +17,18 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  User as UserIcon,
   UserPlus,
   XCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { DeveloperInfo, TempleRegistration } from '../types/accounting';
-import type { RegistrationFormInput } from '../lib/firebase';
+import {
+  formatAccountIdentifier,
+  isSyntheticEmail,
+  normalizeLoginIdentifier,
+  type RegistrationFormInput,
+} from '../lib/firebase';
 
 interface WelcomeLoginViewProps {
   loading: boolean;
@@ -63,15 +69,25 @@ export function WelcomeLoginView({
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setLocalError('กรุณากรอกอีเมลให้ถูกต้อง');
+    const rawIdentifier = email.trim();
+    try {
+      normalizeLoginIdentifier(rawIdentifier);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'กรุณากรอกเบอร์โทรศัพท์หรือชื่อผู้ใช้ให้ถูกต้อง');
       return;
     }
 
     if (mode === 'reset') {
+      if (!rawIdentifier.includes('@')) {
+        setLocalError(
+          `บัญชีที่ใช้เบอร์โทรหรือชื่อผู้ใช้ไม่สามารถรีเซ็ตทางอีเมลได้ กรุณาติดต่อผู้ดูแลระบบ${
+            developer.contact.trim() ? ` (${developer.contact.trim()})` : ''
+          }`
+        );
+        return;
+      }
       setLocalError('');
-      onResetPassword(cleanEmail);
+      onResetPassword(rawIdentifier);
       return;
     }
 
@@ -89,7 +105,7 @@ export function WelcomeLoginView({
         return;
       }
       setLocalError('');
-      onEmailSignUp(cleanEmail, password, displayName.trim());
+      onEmailSignUp(rawIdentifier, password, displayName.trim());
       return;
     }
 
@@ -98,7 +114,7 @@ export function WelcomeLoginView({
       return;
     }
     setLocalError('');
-    onEmailSignIn(cleanEmail, password);
+    onEmailSignIn(rawIdentifier, password);
   };
 
   const activeError = localError || error;
@@ -114,7 +130,7 @@ export function WelcomeLoginView({
             ระบบบัญชีรายรับ-รายจ่ายวัด
           </h1>
           <p className="mt-1 text-xs leading-relaxed text-[#6f5761] dark:text-[#cbb3bd] sm:text-sm">
-            เข้าสู่ระบบหรือสมัครใช้งานด้วยอีเมลใดก็ได้ (ไม่จำเป็นต้องใช้ Google) หรือเลือกบัญชี Google
+            ใช้แค่เบอร์โทรศัพท์ หรือชื่อผู้ใช้ + รหัสผ่าน (ไม่ต้องมีอีเมล) หรือเข้าสู่ระบบด้วยบัญชี Google
           </p>
         </div>
 
@@ -186,21 +202,26 @@ export function WelcomeLoginView({
               htmlFor="auth-email"
               className="mb-1 block text-xs font-semibold text-[#5e444f] dark:text-[#d5bdc7]"
             >
-              อีเมล (ใช้ได้ทุกอีเมล เช่น Hotmail / Outlook / Gmail / Yahoo)
+              เบอร์โทรศัพท์ หรือ ชื่อผู้ใช้
             </label>
             <div className="relative">
-              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9a7b88] dark:text-[#8f717d]" />
+              <UserIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9a7b88] dark:text-[#8f717d]" />
               <input
                 id="auth-email"
-                type="email"
-                autoComplete="email"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
                 maxLength={200}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="example@hotmail.com"
+                placeholder="เช่น 0812345678 หรือ watsrisawang"
                 className="min-h-[44px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] pl-10 pr-3.5 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
               />
             </div>
+            <p className="mt-1 text-[11px] text-[#7a5b68] dark:text-[#a88a96]">
+              ใช้เบอร์โทร 8–15 หลัก หรือชื่อผู้ใช้ภาษาอังกฤษ/ตัวเลข (ไม่ต้องมีอีเมล)
+            </p>
           </div>
 
           {mode !== 'reset' && (
@@ -282,10 +303,10 @@ export function WelcomeLoginView({
               {loading
                 ? 'กำลังดำเนินการ...'
                 : mode === 'signup'
-                  ? 'สร้างบัญชีและส่งลิงก์ยืนยันอีเมล'
+                  ? 'สร้างบัญชีและกรอกข้อมูลวัด'
                   : mode === 'reset'
-                    ? 'ส่งลิงก์ตั้งรหัสผ่านใหม่'
-                    : 'เข้าสู่ระบบด้วยอีเมล'}
+                    ? 'ส่งลิงก์ตั้งรหัสผ่านใหม่ (เฉพาะอีเมล)'
+                    : 'เข้าสู่ระบบ'}
             </span>
           </button>
 
@@ -472,7 +493,9 @@ export function TempleRegistrationFormView({
   const [templeName, setTempleName] = useState(existing?.templeName || '');
   const [templeAddress, setTempleAddress] = useState(existing?.templeAddress || '');
   const [contactName, setContactName] = useState(existing?.contactName || user.displayName || '');
-  const [contactPhone, setContactPhone] = useState(existing?.contactPhone || '');
+  const cleanId = formatAccountIdentifier(user.email);
+  const prefillPhone = isSyntheticEmail(user.email) && /^\d{8,15}$/.test(cleanId) ? cleanId : '';
+  const [contactPhone, setContactPhone] = useState(existing?.contactPhone || prefillPhone);
   const [note, setNote] = useState(existing?.note || '');
   const [localError, setLocalError] = useState('');
 
@@ -508,7 +531,9 @@ export function TempleRegistrationFormView({
               <h1 className="text-lg font-bold text-[#2f1c24] dark:text-white">
                 {existing ? 'แก้ไขข้อมูลคำขอใช้งาน' : 'สมัครขอใช้งานระบบบัญชีวัด'}
               </h1>
-              <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">{user.email}</p>
+              <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">
+                บัญชี: {formatAccountIdentifier(user.email)}
+              </p>
             </div>
           </div>
           <button
@@ -709,7 +734,9 @@ export function PendingStatusView({
           )}
           <div className="flex justify-between gap-3">
             <dt className="text-[#7a5b68] dark:text-[#b496a2]">บัญชี</dt>
-            <dd className="truncate text-right text-[#4f3842] dark:text-[#e2ccd5]">{registration.email}</dd>
+            <dd className="truncate text-right text-[#4f3842] dark:text-[#e2ccd5]">
+              {formatAccountIdentifier(registration.email)}
+            </dd>
           </div>
         </dl>
 

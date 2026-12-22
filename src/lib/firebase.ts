@@ -127,6 +127,67 @@ function stripUndefined<T>(value: T): T {
   return value;
 }
 
+export const SYNTHETIC_EMAIL_DOMAIN = '@wat.local';
+
+export function isSyntheticEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.toLowerCase().endsWith(SYNTHETIC_EMAIL_DOMAIN));
+}
+
+export function formatAccountIdentifier(email: string | null | undefined): string {
+  const raw = String(email || '').trim();
+  if (isSyntheticEmail(raw)) {
+    return raw.slice(0, raw.length - SYNTHETIC_EMAIL_DOMAIN.length);
+  }
+  return raw;
+}
+
+export function normalizeLoginIdentifier(raw: string): {
+  authEmail: string;
+  isSynthetic: boolean;
+  displayIdentifier: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('กรุณากรอกเบอร์โทรศัพท์หรือชื่อผู้ใช้');
+  }
+  if (trimmed.includes('@')) {
+    const lower = trimmed.toLowerCase();
+    if (lower.endsWith(SYNTHETIC_EMAIL_DOMAIN)) {
+      throw new Error('กรุณากรอกเฉพาะเบอร์โทรศัพท์หรือชื่อผู้ใช้โดยไม่ต้องใส่ @wat.local');
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower)) {
+      throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+    }
+    return { authEmail: lower, isSynthetic: false, displayIdentifier: lower };
+  }
+
+  // Phone number (digits, spaces, hyphens, parentheses)
+  if (/^[0-9\s\-()+]+$/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) {
+      throw new Error('กรุณากรอกเบอร์โทรศัพท์ให้ครบถ้วน (8–15 หลัก)');
+    }
+    return {
+      authEmail: `${digits}${SYNTHETIC_EMAIL_DOMAIN}`,
+      isSynthetic: true,
+      displayIdentifier: digits,
+    };
+  }
+
+  // ASCII username (a-z, 0-9, dot, underscore, hyphen)
+  const slug = trimmed.toLowerCase();
+  if (!/^[a-z0-9._\-]{3,32}$/.test(slug)) {
+    throw new Error(
+      'ชื่อผู้ใช้ต้องเป็นตัวอักษรภาษาอังกฤษพิมพ์เล็ก ตัวเลข หรือ . _ - ความยาว 3–32 ตัว (หรือใช้เบอร์โทรศัพท์)'
+    );
+  }
+  return {
+    authEmail: `${slug}${SYNTHETIC_EMAIL_DOMAIN}`,
+    isSynthetic: true,
+    displayIdentifier: slug,
+  };
+}
+
 export function formatAuthError(error: unknown): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -134,8 +195,13 @@ export function formatAuthError(error: unknown): string {
       : '';
   const msg = error instanceof Error ? error.message : String(error);
 
+  // Pass through our own Thai validation messages
+  if (!code && /[ก-๙]/.test(msg)) {
+    return msg;
+  }
+
   if (code === 'auth/email-already-in-use' || msg.includes('email-already-in-use')) {
-    return 'อีเมลนี้ถูกใช้สมัครไว้แล้ว กรุณาเข้าสู่ระบบหรือกดลืมรหัสผ่าน';
+    return 'เบอร์โทรศัพท์ / ชื่อผู้ใช้นี้ถูกใช้สมัครไว้แล้ว กรุณาเข้าสู่ระบบแทน';
   }
   if (
     code === 'auth/invalid-credential' ||
@@ -143,10 +209,10 @@ export function formatAuthError(error: unknown): string {
     code === 'auth/user-not-found' ||
     msg.includes('invalid-credential')
   ) {
-    return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง';
+    return 'เบอร์โทรศัพท์ / ชื่อผู้ใช้ หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง';
   }
   if (code === 'auth/invalid-email' || msg.includes('invalid-email')) {
-    return 'รูปแบบอีเมลไม่ถูกต้อง';
+    return 'รูปแบบเบอร์โทรศัพท์ ชื่อผู้ใช้ หรืออีเมลไม่ถูกต้อง';
   }
   if (code === 'auth/weak-password' || msg.includes('weak-password')) {
     return 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร';
@@ -155,13 +221,13 @@ export function formatAuthError(error: unknown): string {
     return 'ทำรายการบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง';
   }
   if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
-    return 'ยังไม่ได้เปิดใช้งานระบบอีเมล/รหัสผ่านใน Firebase Console (Authentication → Sign-in method → Email/Password)';
+    return 'ยังไม่ได้เปิดใช้งานระบบบัญชี/รหัสผ่านใน Firebase Console (Authentication → Sign-in method → Email/Password)';
   }
   if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
     return 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่';
   }
   if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
-    return 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน Google กรุณาอนุญาตป๊อปอัปหรือใช้อีเมล/รหัสผ่านแทน';
+    return 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน Google กรุณาอนุญาตป๊อปอัปหรือใช้เบอร์โทร/ชื่อผู้ใช้แทน';
   }
   return 'ไม่สามารถดำเนินการได้ กรุณาลองใหม่อีกครั้ง';
 }
@@ -172,21 +238,28 @@ export async function signInWithGoogle(): Promise<User> {
 }
 
 export async function signUpWithEmail(
-  email: string,
+  identifier: string,
   password: string,
   displayName: string
-): Promise<User> {
-  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+): Promise<{ user: User; isSynthetic: boolean; displayIdentifier: string }> {
+  const norm = normalizeLoginIdentifier(identifier);
+  if (!norm.isSynthetic && norm.authEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('อีเมลนี้สงวนไว้สำหรับผู้ดูแลระบบ กรุณาเข้าสู่ระบบด้วยบัญชี Google');
+  }
+  const cred = await createUserWithEmailAndPassword(auth, norm.authEmail, password);
   const cleanName = clampStr(displayName, 120);
   if (cleanName) {
     await updateProfile(cred.user, { displayName: cleanName });
   }
-  await sendEmailVerification(cred.user);
-  return cred.user;
+  if (!norm.isSynthetic) {
+    await sendEmailVerification(cred.user);
+  }
+  return { user: cred.user, isSynthetic: norm.isSynthetic, displayIdentifier: norm.displayIdentifier };
 }
 
-export async function signInWithEmail(email: string, password: string): Promise<User> {
-  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+export async function signInWithEmail(identifier: string, password: string): Promise<User> {
+  const norm = normalizeLoginIdentifier(identifier);
+  const cred = await signInWithEmailAndPassword(auth, norm.authEmail, password);
   return cred.user;
 }
 
@@ -194,8 +267,14 @@ export async function resendVerificationEmail(user: User): Promise<void> {
   await sendEmailVerification(user);
 }
 
-export async function resetPasswordEmail(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim());
+export async function resetPasswordEmail(identifier: string): Promise<void> {
+  const norm = normalizeLoginIdentifier(identifier);
+  if (norm.isSynthetic) {
+    throw new Error(
+      'บัญชีที่สมัครด้วยเบอร์โทรหรือชื่อผู้ใช้ไม่สามารถส่งลิงก์รีเซ็ตทางอีเมลได้ กรุณาติดต่อผู้ดูแลระบบเพื่อช่วยรีเซ็ตรหัสผ่านครับ'
+    );
+  }
+  await sendPasswordResetEmail(auth, norm.authEmail);
 }
 
 export async function refreshUserVerification(user: User): Promise<{

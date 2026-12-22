@@ -9,9 +9,11 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  User as UserIcon,
   X,
   XCircle,
 } from 'lucide-react';
+import { formatAccountIdentifier, isSyntheticEmail } from '../lib/firebase';
 import type { RegistrationStatus, TempleRegistration } from '../types/accounting';
 
 interface AdminViewProps {
@@ -101,6 +103,7 @@ export function AdminView({
           r.templeAddress.toLowerCase().includes(q) ||
           r.contactName.toLowerCase().includes(q) ||
           r.contactPhone.toLowerCase().includes(q) ||
+          formatAccountIdentifier(r.email).toLowerCase().includes(q) ||
           r.email.toLowerCase().includes(q)
         );
       })
@@ -198,7 +201,7 @@ export function AdminView({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ค้นหาชื่อวัด ผู้ติดต่อ อีเมล..."
+              placeholder="ค้นหาชื่อวัด เบอร์โทร ชื่อผู้ใช้..."
               className="min-h-[40px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] pl-9 pr-3 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
             />
           </div>
@@ -275,8 +278,14 @@ export function AdminView({
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1">
-                        <Mail className="h-3 w-3 opacity-70" />
-                        {reg.email}
+                        {isSyntheticEmail(reg.email) ? (
+                          <UserIcon className="h-3 w-3 opacity-70" />
+                        ) : (
+                          <Mail className="h-3 w-3 opacity-70" />
+                        )}
+                        {isSyntheticEmail(reg.email)
+                          ? `ชื่อผู้ใช้: ${formatAccountIdentifier(reg.email)}`
+                          : reg.email}
                       </span>
                       <span className="text-[#8d6e7b] dark:text-[#a88a96]">
                         ส่งเมื่อ {formatTimestamp(reg.createdAt)}

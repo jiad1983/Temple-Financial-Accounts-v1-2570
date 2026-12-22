@@ -37,10 +37,10 @@ export function PWAInstallButton({
 
   const label = isInstallable
     ? variant === 'menu'
-      ? 'ติดตั้งเป็นแอปบนเครื่อง (ใช้ได้ออฟไลน์)'
+      ? 'ติดตั้งเป็นแอปลงเครื่อง'
       : 'ติดตั้งแอปลงเครื่อง'
     : variant === 'menu'
-      ? 'วิธีติดตั้งใช้งานออฟไลน์'
+      ? 'วิธีติดตั้งแอปลงเครื่อง'
       : 'วิธีติดตั้งลงเครื่อง';
 
   return (
@@ -55,7 +55,7 @@ export function PWAInstallButton({
           className="no-print fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"
-          aria-label="วิธีติดตั้งแอปใช้งานออฟไลน์"
+          aria-label="วิธีติดตั้งแอปลงเครื่อง"
           onClick={(e) => {
             if (e.target === e.currentTarget) setGuideOpen(false);
           }}
@@ -67,7 +67,7 @@ export function PWAInstallButton({
                   <MonitorSmartphone className="h-[18px] w-[18px]" />
                 </div>
                 <h3 className="text-base font-bold text-[#2f1c24] dark:text-white">
-                  วิธีติดตั้งใช้งานออฟไลน์
+                  วิธีติดตั้งแอปลงเครื่อง
                 </h3>
               </div>
               <button
@@ -94,10 +94,10 @@ export function PWAInstallButton({
                 <ol className="space-y-2 rounded-xl bg-[#f7f2f4] p-3.5 text-[13px] dark:bg-[#2a1f24]">
                   <li>1. มองหาไอคอน <strong>ติดตั้ง (Install)</strong> ที่มุมขวาของแถบที่อยู่ด้านบน</li>
                   <li>2. หรือกดเมนูจุด 3 จุด → <strong>บันทึกและแชร์ / แอป</strong> → <strong>ติดตั้ง “บัญชีวัด”</strong></li>
-                  <li>3. หลังติดตั้งเสร็จ สามารถเปิดใช้งานจากหน้าจอคอมพิวเตอร์ได้แม้ไม่มีอินเทอร์เน็ต</li>
+                  <li>3. หลังติดตั้งเสร็จ สามารถเปิดใช้งานจากหน้าจอเครื่องได้สะดวกรวดเร็ว</li>
                 </ol>
                 <p className="text-xs text-[#7a5b68] dark:text-[#bfa3ae]">
-                  หมายเหตุ: ข้อมูลบัญชีจะเก็บแยกในแต่ละเครื่อง สามารถย้ายข้อมูลข้ามเครื่องได้ด้วยเมนู <strong>สำรองและส่งออก</strong> (ไฟล์ JSON)
+                  หมายเหตุ: ข้อมูลบัญชีจะซิงก์ออนไลน์ข้ามเครื่องให้อัตโนมัติเมื่อเข้าสู่ระบบด้วยบัญชีเดียวกัน และแคชไว้ในเครื่องเผื่อเปิดดูตอนสัญญาณเน็ตหลุด
                 </p>
               </div>
             )}
@@ -131,10 +131,10 @@ export function OfflineSettingsCard() {
           </div>
           <div>
             <h2 className="text-base font-bold text-[#2f1c24] dark:text-white">
-              ใช้งานแบบออฟไลน์และติดตั้งลงเครื่อง
+              ติดตั้งแอปลงมือถือ / คอมพิวเตอร์
             </h2>
             <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">
-              ติดตั้งเป็นแอปบนคอมพิวเตอร์หรือมือถือ เพื่อเปิดทำงานได้แม้ไม่มีอินเทอร์เน็ต
+              สร้างไอคอนแอปบนหน้าจอเพื่อเปิดใช้งานได้สะดวก ข้อมูลซิงก์ออนไลน์ข้ามเครื่องให้อัตโนมัติ
             </p>
           </div>
         </div>
@@ -147,7 +147,7 @@ export function OfflineSettingsCard() {
           ) : (
             <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
               <WifiOff className="h-3.5 w-3.5" />
-              โหมดออฟไลน์
+              ออฟไลน์
             </span>
           )}
         </div>
@@ -158,13 +158,13 @@ export function OfflineSettingsCard() {
           {isInstalled ? (
             <p className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="h-4 w-4" />
-              ติดตั้งแอปบนเครื่องนี้เรียบร้อยแล้ว พร้อมใช้งานแบบออฟไลน์
+              ติดตั้งแอปบนเครื่องนี้เรียบร้อยแล้ว พร้อมใช้งานทุกเวลา
             </p>
           ) : isInstallable ? (
-            <p>พร้อมติดตั้งลงเครื่องนี้แล้ว กดปุ่มด้านขวาเพื่อสร้างไอคอนบนหน้าจอและเปิดใช้ได้แม้ไม่มีเน็ต</p>
+            <p>พร้อมติดตั้งลงเครื่องนี้แล้ว กดปุ่มด้านขวาเพื่อสร้างไอคอนบนหน้าจอและเปิดใช้งานได้รวดเร็ว</p>
           ) : (
             <p>
-              ข้อมูลทุกอย่างเก็บไว้ในเครื่องนี้และทำงานออฟไลน์ได้ทันทีหลังเปิดครั้งแรก · หากต้องการสร้างไอคอนแอปบนหน้าจอ กดปุ่มดูวิธีติดตั้ง
+              ระบบซิงก์ข้อมูลออนไลน์อัตโนมัติและแคชไว้เผื่อเปิดดูตอนเน็ตหลุด · หากต้องการสร้างไอคอนแอปบนหน้าจอ กดปุ่มดูวิธีติดตั้ง
             </p>
           )}
         </div>
