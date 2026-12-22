@@ -1,0 +1,495 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --ui-font: "Noto Sans Thai", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --official-font: "TH Sarabun New", "Sarabun", "Noto Sans Thai", serif;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--ui-font);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: var(--ui-font);
+  }
+
+  body {
+    background-color: #faf7f8;
+    color: #2f1c24;
+  }
+
+  html.dark body {
+    background-color: #140f12;
+    color: #f9eff2;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Official Thai Government Accounting Forms (Form 1, Form 2, Form 3) */
+.thai-official-font,
+.thai-official-font *,
+.sheet-paper,
+.sheet-paper *,
+.print-bank-all-container,
+.print-bank-all-container *,
+.print-bank-all-sheet,
+.print-bank-all-sheet * {
+  font-family: var(--official-font) !important;
+}
+
+.sheet-paper {
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid #e5dce0;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px -6px rgba(60, 28, 41, 0.08);
+}
+
+html.dark .sheet-paper {
+  border-color: #3a2a31;
+}
+
+.sheet-landscape {
+  width: 100%;
+  max-width: 297mm;
+  min-height: 210mm;
+  margin: 0 auto;
+  padding: 1cm;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-portrait {
+  width: 100%;
+  max-width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 1cm;
+  display: flex;
+  flex-direction: column;
+  font-size: 18px;
+  line-height: 1.6;
+}
+
+.sheet-header-block {
+  text-align: center;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.sheet-header-block h2,
+.sheet-header-block .sheet-header-line {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.sheet-header-block .sheet-header-line.is-regular {
+  font-weight: 400;
+}
+
+.sheet-badge {
+  display: inline-block;
+  border: 1px solid #000000;
+  padding: 2px 12px;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+table.official-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.12;
+  color: #000000;
+}
+
+table.official-table.print-font-14 {
+  font-size: 15.5px;
+}
+
+table.official-table.print-font-12 {
+  font-size: 14px;
+}
+
+table.official-table th,
+table.official-table td {
+  border: 1px solid #000000;
+  padding: 1.5px 3px;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  vertical-align: middle;
+}
+
+table.official-table thead th {
+  font-size: inherit;
+  font-weight: 700;
+  padding: 2px 3px;
+  line-height: 1.1;
+}
+
+table.official-table .col-fit {
+  width: 1%;
+  white-space: nowrap;
+}
+
+table.official-table .col-desc {
+  width: auto;
+  overflow-wrap: anywhere;
+}
+
+.double-bottom {
+  border-bottom: 3px double #000000 !important;
+}
+
+table.official-table tr.summary-row-no-left-bottom td {
+  border: none !important;
+}
+
+table.official-table tr.summary-row-no-left-bottom td.summary-label-cell {
+  border-top: 1px solid #000000 !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-bottom: none !important;
+}
+
+table.official-table tr.summary-row-no-left-bottom td.summary-amount-cell {
+  border-top: 1px solid #000000 !important;
+  border-left: 1px solid #000000 !important;
+  border-right: 1px solid #000000 !important;
+  border-bottom: 3px double #000000 !important;
+}
+
+table.official-table tr.summary-row-no-left-bottom td.carry-label-cell {
+  border: none !important;
+}
+
+table.official-table tr.summary-row-no-left-bottom td.carry-amount-cell {
+  border-top: 1px solid #000000 !important;
+  border-left: 1px solid #000000 !important;
+  border-right: 1px solid #000000 !important;
+  border-bottom: 3px double #000000 !important;
+}
+
+table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
+  border: none !important;
+}
+
+.sig-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 12px;
+  text-align: center;
+}
+
+.sig-preparer,
+.sig-abbot,
+.sig-report-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.25;
+}
+
+.sig-preparer .sig-line,
+.sig-abbot .sig-line,
+.sig-report-block .sig-line {
+  margin: 0 0 2px;
+}
+
+.sig-abbot .sig-check {
+  margin: 0 0 4px;
+  font-weight: 700;
+}
+
+.sig-abbot .sig-abbot-space {
+  height: 32px;
+  width: 100%;
+}
+
+.sig-report-block {
+  min-width: 300px;
+  max-width: 100%;
+}
+
+.sig-footer-keep {
+  display: contents;
+}
+
+.sig-font-16,
+.sig-font-16 *,
+.report-body-font-16,
+.report-body-font-16 * {
+  font-size: 18px;
+}
+
+.sig-font-14,
+.sig-font-14 *,
+.report-body-font-14,
+.report-body-font-14 * {
+  font-size: 16px;
+}
+
+.sheet-note-below-sig {
+  margin-top: auto;
+  padding-top: 22px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: #000000;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.print-bank-all-container {
+  display: none;
+}
+
+/* Modal / sheet transitions (compositor only) */
+@keyframes sheet-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-up 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-fade-in {
+  animation: modal-fade-in 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-up,
+  .animate-fade-in {
+    animation: none;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    line-height: 1.12 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .sheet-paper {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    min-width: 0 !important;
+  }
+
+  .sheet-scroll-wrap {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .sheet-landscape {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    page: ledger_landscape !important;
+  }
+
+  .sheet-portrait,
+  .sheet-portrait-page {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    page: report_portrait !important;
+  }
+
+  .sheet-badge {
+    padding: 1px 8px !important;
+    font-size: 11.5pt !important;
+    margin-bottom: 2px !important;
+  }
+
+  .sheet-header-block {
+    margin-bottom: 2px !important;
+    line-height: 1.12 !important;
+  }
+
+  .sheet-header-block h2,
+  .sheet-header-block .sheet-header-line {
+    font-size: 16pt !important;
+    line-height: 1.12 !important;
+    margin: 0 !important;
+  }
+
+  .sheet-landscape .sheet-header-line {
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  table.official-table {
+    font-size: 12pt !important;
+    line-height: 1.08 !important;
+  }
+
+  table.official-table.print-font-14 {
+    font-size: 14pt !important;
+  }
+
+  table.official-table.print-font-12 {
+    font-size: 12pt !important;
+  }
+
+  table.official-table thead {
+    display: table-header-group !important;
+  }
+
+  table.official-table tbody {
+    display: table-row-group !important;
+  }
+
+  table.official-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  table.official-table thead th {
+    font-size: inherit !important;
+    font-weight: 700 !important;
+    padding: 1.5px 2.5px !important;
+    line-height: 1.06 !important;
+  }
+
+  table.official-table th,
+  table.official-table td {
+    padding: 1px 2.5px !important;
+    line-height: 1.08 !important;
+    letter-spacing: -0.01em !important;
+  }
+
+  .sig-footer-keep {
+    display: block !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .sig-grid {
+    margin-top: 8px !important;
+    gap: 12px !important;
+    line-height: 1.15 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .sig-font-16,
+  .sig-font-16 *,
+  .report-body-font-16,
+  .report-body-font-16 * {
+    font-size: 16pt !important;
+  }
+
+  .sig-font-14,
+  .sig-font-14 *,
+  .report-body-font-14,
+  .report-body-font-14 * {
+    font-size: 14pt !important;
+  }
+
+  .sig-abbot .sig-abbot-space {
+    height: 24px !important;
+  }
+
+  .sheet-note-below-sig {
+    margin-top: 6px !important;
+    padding-top: 0 !important;
+    font-size: 12pt !important;
+    line-height: 1.12 !important;
+  }
+
+  .print-bank-all-container {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-bank-all-sheet {
+    page: ledger_landscape !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-bank-all-sheet:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
+  @page {
+    margin: 1cm;
+  }
+  @page ledger_landscape {
+    size: A4 landscape;
+    margin: 1cm;
+  }
+  @page report_portrait {
+    size: A4 portrait;
+    margin: 1cm;
+  }
+}

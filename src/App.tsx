@@ -1,0 +1,2380 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  Code2,
+  Database,
+  FileText,
+  Landmark,
+  LayoutDashboard,
+  List,
+  Loader2,
+  Lock,
+  LogIn,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Sun,
+  SunMoon,
+  Unlock,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AdminView } from './components/AdminView';
+import {
+  PendingStatusView,
+  TempleRegistrationFormView,
+  WelcomeLoginView,
+} from './components/AuthGateViews';
+import { BackupView } from './components/BackupView';
+import { DashboardView } from './components/DashboardView';
+import { EntriesView } from './components/EntriesView';
+import { BankModal, ConfirmModal, DeveloperModal, TempleModal, YearModal } from './components/Modals';
+import { OfficialLedgerSheet, OfficialReportSheet } from './components/OfficialForms';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
+import { SettingsView } from './components/SettingsView';
+import { TransactionModal, type TxSubmitPayload } from './components/TransactionModal';
+import {
+  auth,
+  checkIsAdmin,
+  deleteRegistration,
+  isQuotaError,
+  loadCloudWorkspace,
+  reviewRegistration,
+  saveCloudWorkspace,
+  signInWithGoogle,
+  signOutUser,
+  submitTempleRegistration,
+  subscribeAllRegistrations,
+  subscribeOwnRegistration,
+  updateOwnRegistration,
+  type RegistrationFormInput,
+} from './lib/firebase';
+import type {
+  AccountingStore,
+  BackupSnapshot,
+  BankAccount,
+  ConfirmState,
+  DeveloperInfo,
+  EditingTxRef,
+  FlattenedTransaction,
+  QuickPreset,
+  RegistrationStatus,
+  TabId,
+  TempleData,
+  TempleRegistration,
+  TempleSettings,
+  ThemeMode,
+  TransactionCategory,
+  TransactionItem,
+} from './types/accounting';
+import {
+  calculateLedger,
+  computeSnapshotHash,
+  createPeriodRecord,
+  createTempleData,
+  DEFAULT_DEVELOPER_INFO,
+  formatMoney,
+  getNextPeriodMeta,
+  getPeriodKey,
+  getPrevPeriodMeta,
+  loadStore,
+  normalizeTemplePeriods,
+  saveStore,
+  THAI_MONTHS,
+  THEME_KEY,
+} from './utils/accounting';
+
+const NAV_ITEMS: Array<{ id: TabId; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
+  { id: 'dashboard', label: 'หน้าหลัก', shortLabel: 'หน้าหลัก', icon: LayoutDashboard },
+  { id: 'entry', label: 'รายการบัญชี', shortLabel: 'รายการ', icon: List },
+  { id: 'cash', label: 'แบบที่ 1 เงินสด', shortLabel: 'แบบที่ 1', icon: Wallet },
+  { id: 'bank', label: 'แบบที่ 2 ธนาคาร', shortLabel: 'แบบที่ 2', icon: Building2 },
+  { id: 'report', label: 'แบบที่ 3 รายงาน', shortLabel: 'แบบที่ 3', icon: FileText },
+  { id: 'backup', label: 'สำรองและส่งออก', shortLabel: 'สำรอง', icon: Database },
+  { id: 'settings', label: 'ตั้งค่า & หลายวัด', shortLabel: 'ตั้งค่า', icon: Settings },
+  { id: 'admin', label: 'จัดการคำขอ (Admin)', shortLabel: 'แอดมิน', icon: ShieldCheck },
+];
+
+const NAV_GROUPS: Array<{ title: string; ids: TabId[] }> = [
+  { title: 'ภาพรวม', ids: ['dashboard', 'entry'] },
+  { title: 'แบบฟอร์มราชการ', ids: ['cash', 'bank', 'report'] },
+  { title: 'จัดการระบบ', ids: ['backup', 'settings'] },
+];
+
+const NAV_ITEMS_BY_ID = Object.fromEntries(NAV_ITEMS.map((item) => [item.id, item])) as Record<
+  TabId,
+  (typeof NAV_ITEMS)[number]
+>;
+
+const PAGE_TITLES: Record<TabId, string> = {
+  dashboard: 'ภาพรวมบัญชีวัด',
+  entry: 'รายการบัญชีทั้งหมด',
+  cash: 'แบบที่ 1 เงินสด',
+  bank: 'แบบที่ 2 เงินฝากธนาคาร',
+  report: 'แบบที่ 3 รายงานเงินคงเหลือ',
+  backup: 'สำรองและส่งออกข้อมูล',
+  settings: 'ตั้งค่าและจัดการหลายวัด',
+  admin: 'จัดการคำขอใช้งานวัด',
+};
+
+const isNightHour = (date = new Date()): boolean => {
+  const hour = date.getHours();
+  return hour >= 18 || hour < 6;
+};
+
+const readStoredThemeMode = (): ThemeMode => {
+  try {
+    const raw = window.localStorage.getItem(THEME_KEY);
+    if (raw === 'dark' || raw === '1') return 'dark';
+    if (raw === 'light' || raw === '0') return 'light';
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+};
+
+export default function App() {
+  const [store, setStore] = useState<AccountingStore>(() => loadStore());
+  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readStoredThemeMode());
+  const [autoNight, setAutoNight] = useState<boolean>(() => isNightHour());
+  const darkMode = themeMode === 'dark' || (themeMode === 'auto' && autoNight);
+  const [toast, setToast] = useState('');
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Firebase Auth & multi-temple approval workflow
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [offlineGuest, setOfflineGuest] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [myRegistration, setMyRegistration] = useState<TempleRegistration | null | undefined>(
+    undefined
+  );
+  const [editingReg, setEditingReg] = useState(false);
+  const [regSubmitting, setRegSubmitting] = useState(false);
+  const [regError, setRegError] = useState('');
+  const [allRegistrations, setAllRegistrations] = useState<TempleRegistration[]>([]);
+  const [regsLoading, setRegsLoading] = useState(false);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const cloudExistsRef = useRef(false);
+  const skipNextCloudSaveRef = useRef(false);
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const loadedCloudUidRef = useRef<string | null>(null);
+
+  // Mobile drawers
+  const [mobileFormsOpen, setMobileFormsOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
+  // Modals
+  const [txOpen, setTxOpen] = useState(false);
+  const [txCategory, setTxCategory] = useState<TransactionCategory>('cash_income');
+  const [txBankId, setTxBankId] = useState('');
+  const [txEditing, setTxEditing] = useState<EditingTxRef | null>(null);
+  const [txInitialData, setTxInitialData] = useState<{
+    day: number;
+    month: string;
+    year: string;
+    desc: string;
+    receipt: string;
+    amount: number;
+  } | null>(null);
+
+  const [bankOpen, setBankOpen] = useState(false);
+  const [editingBank, setEditingBank] = useState<BankAccount | null>(null);
+  const [templeOpen, setTempleOpen] = useState(false);
+  const [yearOpen, setYearOpen] = useState(false);
+  const [developerOpen, setDeveloperOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [printingAllBanks, setPrintingAllBanks] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_KEY, themeMode);
+    } catch {
+      // Ignore storage error
+    }
+  }, [themeMode]);
+
+  useEffect(() => {
+    if (themeMode !== 'auto') return;
+    const syncTimeTheme = () => setAutoNight(isNightHour());
+    syncTimeTheme();
+    const timer = window.setInterval(syncTimeTheme, 60_000);
+    window.addEventListener('focus', syncTimeTheme);
+    document.addEventListener('visibilitychange', syncTimeTheme);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncTimeTheme);
+      document.removeEventListener('visibilitychange', syncTimeTheme);
+    };
+  }, [themeMode]);
+
+  useEffect(() => {
+    saveStore(store);
+  }, [store]);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthError('');
+      setEditingReg(false);
+      setRegError('');
+      loadedCloudUidRef.current = null;
+      cloudExistsRef.current = false;
+      setCloudReady(false);
+      setCloudStatus('idle');
+      if (nextUser) {
+        setOfflineGuest(false);
+        const adminFlag = await checkIsAdmin(nextUser);
+        setIsAdmin(adminFlag);
+        setMyRegistration(adminFlag ? null : undefined);
+      } else {
+        setIsAdmin(false);
+        setMyRegistration(undefined);
+        setAllRegistrations([]);
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  // Subscribe to own registration record for non-admin signed-in users
+  useEffect(() => {
+    if (!authReady || !user || isAdmin) return;
+    setMyRegistration(undefined);
+    const unsub = subscribeOwnRegistration(
+      user.uid,
+      (reg) => {
+        setMyRegistration(reg);
+      },
+      (err) => {
+        setRegError(isQuotaError(err) ? 'โควตาการใช้งานวันนี้เต็มชั่วคราว กรุณาลองใหม่พรุ่งนี้' : 'ไม่สามารถตรวจสอบสถานะคำขอได้');
+        setMyRegistration(null);
+      }
+    );
+    return unsub;
+  }, [authReady, user, isAdmin]);
+
+  // Subscribe to all registrations for Admin
+  useEffect(() => {
+    if (!authReady || !user || !isAdmin) {
+      setAllRegistrations([]);
+      return;
+    }
+    setRegsLoading(true);
+    const unsub = subscribeAllRegistrations(
+      (list) => {
+        setAllRegistrations(list);
+        setRegsLoading(false);
+      },
+      (err) => {
+        setRegsLoading(false);
+        console.error(err);
+      }
+    );
+    return unsub;
+  }, [authReady, user, isAdmin]);
+
+  const isApprovedAccount = !!(user && (isAdmin || myRegistration?.status === 'approved'));
+
+  // Load cloud workspace once when approved account or admin enters workspace
+  useEffect(() => {
+    if (!authReady || !user || !isApprovedAccount) return;
+    if (loadedCloudUidRef.current === user.uid) return;
+    loadedCloudUidRef.current = user.uid;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const remote = await loadCloudWorkspace(user.uid);
+        if (cancelled) return;
+        if (remote) {
+          cloudExistsRef.current = true;
+          skipNextCloudSaveRef.current = true;
+          const normalized = remote.temples.map((t) => normalizeTemplePeriods(t));
+          const activeId = normalized.some((t) => t.id === remote.activeTempleId)
+            ? remote.activeTempleId
+            : normalized[0].id;
+          setStore({
+            activeTempleId: activeId,
+            temples: normalized,
+            developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.developer || {}) },
+          });
+          setCloudReady(true);
+          setCloudStatus('saved');
+        } else {
+          // Brand new approved temple gets a fresh store named after their registration;
+          // admin keeps current local data on first cloud seed.
+          const seedStore: AccountingStore =
+            !isAdmin && myRegistration
+              ? {
+                  activeTempleId: 'temple-1',
+                  temples: [
+                    createTempleData(
+                      'temple-1',
+                      myRegistration.templeName,
+                      myRegistration.templeAddress || ''
+                    ),
+                  ],
+                  developer: { ...DEFAULT_DEVELOPER_INFO },
+                }
+              : loadStore();
+          skipNextCloudSaveRef.current = true;
+          setStore(seedStore);
+          await saveCloudWorkspace(user.uid, seedStore, true);
+          if (!cancelled) {
+            cloudExistsRef.current = true;
+            setCloudReady(true);
+            setCloudStatus('saved');
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCloudReady(true);
+          setCloudStatus('error');
+          if (isQuotaError(err)) {
+            console.warn('Firestore quota exceeded on workspace load');
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, isApprovedAccount, isAdmin, myRegistration]);
+
+  // Debounced cloud save for approved accounts & admin (>= 1.5s)
+  useEffect(() => {
+    if (!authReady || !user || !isApprovedAccount || !cloudReady || offlineGuest) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+    if (cloudSaveTimerRef.current) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+    }
+    setCloudStatus('saving');
+    cloudSaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await saveCloudWorkspace(user.uid, store, !cloudExistsRef.current);
+        cloudExistsRef.current = true;
+        setCloudStatus('saved');
+      } catch {
+        setCloudStatus('error');
+      }
+    }, 1500);
+    return () => {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+    };
+  }, [store, authReady, user, isApprovedAccount, cloudReady, offlineGuest]);
+
+  const showToast = useCallback((msg: string, duration = 3000) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast('');
+      toastTimerRef.current = null;
+    }, duration);
+  }, []);
+
+  const applyThemeMode = useCallback(
+    (next: ThemeMode) => {
+      setThemeMode(next);
+      if (next === 'auto') {
+        const night = isNightHour();
+        setAutoNight(night);
+        showToast(
+          night
+            ? 'โหมดอัตโนมัติตามเวลา (ขณะนี้โหมดมืด · 18:00–05:59 น.)'
+            : 'โหมดอัตโนมัติตามเวลา (ขณะนี้โหมดสว่าง · 06:00–17:59 น.)'
+        );
+      } else if (next === 'light') {
+        showToast('เปลี่ยนเป็นโหมดสว่างตลอดเวลา');
+      } else {
+        showToast('เปลี่ยนเป็นโหมดมืดตลอดเวลา');
+      }
+    },
+    [showToast]
+  );
+
+  const cycleThemeMode = useCallback(() => {
+    const next: ThemeMode = themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto';
+    applyThemeMode(next);
+  }, [applyThemeMode, themeMode]);
+
+  const themeLabel =
+    themeMode === 'auto'
+      ? `อัตโนมัติตามเวลา (${darkMode ? 'กลางคืน' : 'กลางวัน'})`
+      : themeMode === 'light'
+        ? 'โหมดสว่าง'
+        : 'โหมดมืด';
+
+  const temple = useMemo<TempleData>(() => {
+    const found = store.temples.find((t) => t.id === store.activeTempleId) || store.temples[0];
+    return normalizeTemplePeriods(found);
+  }, [store]);
+
+  const activePeriodKey = getPeriodKey(temple.settings.month, temple.settings.year);
+  const periodClosed = Boolean(temple.periods?.[activePeriodKey]?.closed);
+  const nextMeta = getNextPeriodMeta(temple.settings.month, temple.settings.year);
+  const prevMeta = getPrevPeriodMeta(temple.settings.month, temple.settings.year);
+
+  const years = useMemo(
+    () =>
+      Array.from(new Set([...(temple.years || ['2567', '2568', '2569', '2570']), String(temple.settings.year)])).sort(
+        (a, b) => Number(a) - Number(b)
+      ),
+    [temple.years, temple.settings.year]
+  );
+
+  const updateActiveTemple = useCallback((updater: (current: TempleData) => TempleData) => {
+    setStore((prev) => {
+      const idx = prev.temples.findIndex((t) => t.id === prev.activeTempleId);
+      const tIdx = idx >= 0 ? idx : 0;
+      const current = normalizeTemplePeriods(prev.temples[tIdx]);
+      const rawUpdated = updater(current);
+      const key = getPeriodKey(rawUpdated.settings.month, rawUpdated.settings.year);
+      const nextCash = {
+        carryForward: Number(rawUpdated.cash?.carryForward || 0),
+        items: Array.isArray(rawUpdated.cash?.items) ? [...rawUpdated.cash.items] : [],
+      };
+      const nextBanks = Array.isArray(rawUpdated.banks)
+        ? rawUpdated.banks.map((b) => ({
+            ...b,
+            carryForward: Number(b.carryForward || 0),
+            items: Array.isArray(b.items) ? [...b.items] : [],
+          }))
+        : [];
+      const bankOpenings = nextBanks.map((b) => ({ id: b.id, opening: b.carryForward }));
+      const bankItemsMap = Object.fromEntries(nextBanks.map((b) => [b.id, [...b.items]]));
+      const nextPeriods = { ...(rawUpdated.periods || {}) };
+      const existingPeriod =
+        nextPeriods[key] || createPeriodRecord(rawUpdated.settings.month, rawUpdated.settings.year);
+
+      nextPeriods[key] = {
+        ...existingPeriod,
+        key,
+        month: rawUpdated.settings.month,
+        year: String(rawUpdated.settings.year),
+        openingCash: nextCash.carryForward,
+        openingBanks: Object.fromEntries(bankOpenings.map((x) => [x.id, x.opening])),
+        cashItems: [...nextCash.items],
+        bankItems: bankItemsMap,
+      };
+
+      const selectedBankId = nextBanks.some((b) => b.id === rawUpdated.selectedBankId)
+        ? rawUpdated.selectedBankId
+        : nextBanks[0]?.id || '';
+
+      const updated: TempleData = {
+        ...rawUpdated,
+        settings: { ...rawUpdated.settings },
+        cash: nextCash,
+        banks: nextBanks,
+        selectedBankId,
+        periods: nextPeriods,
+        backups: Array.isArray(rawUpdated.backups) ? [...rawUpdated.backups] : [],
+        years:
+          Array.isArray(rawUpdated.years) && rawUpdated.years.length > 0
+            ? [...rawUpdated.years]
+            : ['2567', '2568', '2569', '2570'],
+      };
+
+      const nextTemples = [...prev.temples];
+      nextTemples[tIdx] = updated;
+      return { ...prev, temples: nextTemples };
+    });
+  }, []);
+
+  const switchPeriod = useCallback(
+    (nextMonth: string, nextYear: string) => {
+      updateActiveTemple((p) => {
+        const targetKey = getPeriodKey(nextMonth, nextYear);
+        const nextPeriods = { ...p.periods };
+        if (!nextPeriods[targetKey]) {
+          const bankOpenings = p.banks.map((b) => ({ id: b.id, opening: 0 }));
+          nextPeriods[targetKey] = createPeriodRecord(nextMonth, nextYear, 0, bankOpenings, [], {}, false);
+        }
+        const targetRecord = nextPeriods[targetKey];
+        const nextBanks = p.banks.map((b) => ({
+          ...b,
+          carryForward: Number(targetRecord.openingBanks?.[b.id] ?? 0),
+          items: Array.isArray(targetRecord.bankItems?.[b.id]) ? [...targetRecord.bankItems[b.id]] : [],
+        }));
+        const nextYears = Array.from(new Set([...(p.years || []), String(nextYear)]));
+        return {
+          ...p,
+          years: nextYears,
+          settings: { ...p.settings, month: nextMonth, year: String(nextYear) },
+          cash: {
+            carryForward: Number(targetRecord.openingCash ?? 0),
+            items: Array.isArray(targetRecord.cashItems) ? [...targetRecord.cashItems] : [],
+          },
+          banks: nextBanks,
+          periods: nextPeriods,
+        };
+      });
+    },
+    [updateActiveTemple]
+  );
+
+  const openNewTx = useCallback(
+    (category: TransactionCategory = 'cash_income', bankId = '') => {
+      if (periodClosed) {
+        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนบันทึกรายการ');
+        return;
+      }
+      setTxEditing(null);
+      setTxInitialData(null);
+      setTxCategory(category);
+      setTxBankId(bankId || temple.selectedBankId || temple.banks[0]?.id || '');
+      setTxOpen(true);
+    },
+    [periodClosed, showToast, temple.selectedBankId, temple.banks]
+  );
+
+  const openEditTx = useCallback(
+    (src: 'cash' | 'bank', bankId: string, item: TransactionItem) => {
+      if (periodClosed) {
+        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนแก้ไขรายการ');
+        return;
+      }
+      const cat: TransactionCategory =
+        src === 'cash'
+          ? item.type === 'expense'
+            ? 'cash_expense'
+            : 'cash_income'
+          : item.type === 'expense'
+            ? 'bank_expense'
+            : 'bank_income';
+      setTxEditing({ id: item.id, source: src, bankId });
+      setTxCategory(cat);
+      setTxBankId(bankId || temple.selectedBankId || temple.banks[0]?.id || '');
+      setTxInitialData({
+        day: Number(item.day) || 1,
+        month: item.month || temple.settings.month,
+        year: String(item.year || temple.settings.year),
+        desc: item.desc || '',
+        receipt: item.receipt || '',
+        amount: Number(item.amount || 0),
+      });
+      setTxOpen(true);
+    },
+    [periodClosed, showToast, temple.selectedBankId, temple.banks, temple.settings.month, temple.settings.year]
+  );
+
+  const openDuplicateTx = useCallback(
+    (tx: FlattenedTransaction) => {
+      if (periodClosed) {
+        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนบันทึกรายการ');
+        return;
+      }
+      const cat: TransactionCategory =
+        tx.source === 'cash'
+          ? tx.type === 'expense'
+            ? 'cash_expense'
+            : 'cash_income'
+          : tx.type === 'expense'
+            ? 'bank_expense'
+            : 'bank_income';
+      setTxEditing(null);
+      setTxCategory(cat);
+      setTxBankId(tx.bankId || temple.selectedBankId || temple.banks[0]?.id || '');
+      setTxInitialData({
+        day: Number(tx.day) || 1,
+        month: tx.month || temple.settings.month,
+        year: String(tx.year || temple.settings.year),
+        desc: tx.desc || '',
+        receipt: '',
+        amount: Number(tx.amount || 0),
+      });
+      setTxOpen(true);
+    },
+    [periodClosed, showToast, temple.selectedBankId, temple.banks, temple.settings.month, temple.settings.year]
+  );
+
+  const handleDeleteTx = useCallback(
+    (src: 'cash' | 'bank', bankId: string, item: TransactionItem) => {
+      if (periodClosed) {
+        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนลบรายการ');
+        return;
+      }
+      setConfirmState({
+        title: 'ยืนยันการลบรายการบัญชี',
+        message: `ต้องการลบรายการ "${item.desc}" จำนวน ${formatMoney(item.amount)} บาท ใช่หรือไม่?`,
+        confirmLabel: 'ยืนยันลบรายการ',
+        tone: 'danger',
+        onConfirm: () => {
+          updateActiveTemple((p) => ({
+            ...p,
+            cash: src === 'cash' ? { ...p.cash, items: p.cash.items.filter((x) => x.id !== item.id) } : p.cash,
+            banks:
+              src === 'bank'
+                ? p.banks.map((b) =>
+                    b.id === bankId ? { ...b, items: b.items.filter((x) => x.id !== item.id) } : b
+                  )
+                : p.banks,
+          }));
+          showToast('ลบรายการเรียบร้อยแล้ว');
+        },
+      });
+    },
+    [periodClosed, showToast, updateActiveTemple]
+  );
+
+  const handleSubmitTx = useCallback(
+    (payload: TxSubmitPayload) => {
+      const editing = txEditing;
+      updateActiveTemple((p) => {
+        let nextCash = [...p.cash.items];
+        let nextBanks = p.banks.map((b) => ({ ...b, items: [...b.items] }));
+        const targetBankId = payload.bankId || p.selectedBankId || nextBanks[0]?.id || '';
+        const bankIdx = nextBanks.findIndex((b) => b.id === targetBankId);
+
+        if (editing) {
+          if (editing.source === 'cash') {
+            nextCash = nextCash.filter((x) => x.id !== editing.id);
+          } else {
+            nextBanks = nextBanks.map((b) =>
+              b.id === editing.bankId ? { ...b, items: b.items.filter((x) => x.id !== editing.id) } : b
+            );
+          }
+          const updatedItem: TransactionItem = {
+            id: editing.id,
+            type: payload.category.endsWith('expense') ? 'expense' : 'income',
+            day: payload.day,
+            month: payload.month,
+            year: payload.year,
+            desc: payload.desc,
+            receipt: payload.receipt,
+            amount: payload.amount,
+          };
+          if (payload.category.startsWith('cash_')) {
+            nextCash.push(updatedItem);
+          } else if (bankIdx >= 0) {
+            nextBanks[bankIdx].items.push(updatedItem);
+          }
+          return { ...p, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
+        }
+
+        const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const samePeriod = payload.month === p.settings.month && String(payload.year) === String(p.settings.year);
+
+        const pushNewItems = (cashList: TransactionItem[], bankList: BankAccount[]) => {
+          const bIdx = bankList.findIndex((b) => b.id === targetBankId);
+          if (payload.category === 'cash_income') {
+            cashList.push({
+              id,
+              type: 'income',
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              desc: payload.desc,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+          } else if (payload.category === 'cash_expense') {
+            cashList.push({
+              id,
+              type: 'expense',
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              desc: payload.desc,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+          } else if (payload.category === 'bank_income' && bIdx >= 0) {
+            bankList[bIdx].items.push({
+              id,
+              type: 'income',
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              desc: payload.desc,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+          } else if (payload.category === 'bank_expense' && bIdx >= 0) {
+            bankList[bIdx].items.push({
+              id,
+              type: 'expense',
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              desc: payload.desc,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+          } else if (payload.category === 'deposit_to_bank') {
+            cashList.push({
+              id: `${id}-out`,
+              type: 'expense',
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              desc: `นำเงินสดฝากธนาคาร (${payload.desc})`,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+            if (bIdx >= 0) {
+              bankList[bIdx].items.push({
+                id: `${id}-in`,
+                type: 'income',
+                day: payload.day,
+                month: payload.month,
+                year: payload.year,
+                desc: `รับฝากเงินสดจากวัด (${payload.desc})`,
+                receipt: payload.receipt,
+                amount: payload.amount,
+              });
+            }
+          } else if (payload.category === 'withdraw_from_bank') {
+            if (bIdx >= 0) {
+              bankList[bIdx].items.push({
+                id: `${id}-out`,
+                type: 'expense',
+                day: payload.day,
+                month: payload.month,
+                year: payload.year,
+                desc: `ถอนเงินจากธนาคาร (${payload.desc})`,
+                receipt: payload.receipt,
+                amount: payload.amount,
+              });
+            }
+            cashList.push({
+              id: `${id}-in`,
+              type: 'income',
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              desc: `รับเงินสดจากการถอนธนาคาร (${payload.desc})`,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+          }
+        };
+
+        if (samePeriod) {
+          pushNewItems(nextCash, nextBanks);
+          return { ...p, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
+        }
+
+        // Cross-month entry: persist current period first, then add entry into target period
+        const currentKey = getPeriodKey(p.settings.month, p.settings.year);
+        const targetKey = getPeriodKey(payload.month, payload.year);
+        const nextPeriods = { ...p.periods };
+        nextPeriods[currentKey] = {
+          ...(nextPeriods[currentKey] || createPeriodRecord(p.settings.month, p.settings.year)),
+          key: currentKey,
+          month: p.settings.month,
+          year: String(p.settings.year),
+          openingCash: Number(p.cash.carryForward || 0),
+          openingBanks: Object.fromEntries(p.banks.map((b) => [b.id, Number(b.carryForward || 0)])),
+          cashItems: [...p.cash.items],
+          bankItems: Object.fromEntries(p.banks.map((b) => [b.id, [...b.items]])),
+        };
+
+        const targetRec =
+          nextPeriods[targetKey] ||
+          createPeriodRecord(
+            payload.month,
+            payload.year,
+            0,
+            p.banks.map((b) => ({ id: b.id, opening: 0 })),
+            [],
+            {},
+            false
+          );
+
+        const targetCashItems = Array.isArray(targetRec.cashItems) ? [...targetRec.cashItems] : [];
+        const targetBanks = p.banks.map((b) => ({
+          ...b,
+          carryForward: Number(targetRec.openingBanks?.[b.id] ?? 0),
+          items: Array.isArray(targetRec.bankItems?.[b.id]) ? [...targetRec.bankItems[b.id]] : [],
+        }));
+
+        pushNewItems(targetCashItems, targetBanks);
+
+        nextPeriods[targetKey] = {
+          ...targetRec,
+          key: targetKey,
+          month: payload.month,
+          year: String(payload.year),
+          openingCash: Number(targetRec.openingCash ?? 0),
+          openingBanks: Object.fromEntries(targetBanks.map((b) => [b.id, Number(b.carryForward || 0)])),
+          cashItems: targetCashItems,
+          bankItems: Object.fromEntries(targetBanks.map((b) => [b.id, [...b.items]])),
+        };
+
+        return {
+          ...p,
+          years: Array.from(new Set([...(p.years || []), String(payload.year)])),
+          settings: { ...p.settings, month: payload.month, year: String(payload.year) },
+          cash: { carryForward: Number(targetRec.openingCash ?? 0), items: targetCashItems },
+          banks: targetBanks,
+          periods: nextPeriods,
+        };
+      });
+
+      if (!payload.keepOpen) {
+        setTxOpen(false);
+        setTxEditing(null);
+      }
+      showToast(editing ? 'แก้ไขรายการเรียบร้อยแล้ว' : `บันทึก "${payload.desc}" ${formatMoney(payload.amount)} บาทแล้ว`);
+    },
+    [txEditing, updateActiveTemple, showToast]
+  );
+
+  const handleCloseAndCarryForward = useCallback(() => {
+    const cashLedger = calculateLedger(temple.cash.carryForward, temple.cash.items);
+    const totalBankBalance = temple.banks.reduce(
+      (s, b) => s + calculateLedger(b.carryForward, b.items).balance,
+      0
+    );
+    const grandTotal = cashLedger.balance + totalBankBalance;
+    const alreadyExists = Boolean(temple.periods?.[nextMeta.key]);
+
+    setConfirmState({
+      title: 'ปิดงวดและยกยอดไปเดือนถัดไป',
+      message: alreadyExists
+        ? `งวด ${nextMeta.month} พ.ศ. ${nextMeta.year} มีอยู่แล้ว ระบบจะไม่เขียนทับข้อมูลเดิม แต่จะทำเครื่องหมายปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} (ยอดรวม ${formatMoney(grandTotal)} บาท) ใช่หรือไม่?`
+        : `ยืนยันปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} และยกยอดคงเหลือ (เงินสด ${formatMoney(cashLedger.balance)} บาท + ธนาคาร ${formatMoney(totalBankBalance)} บาท = ${formatMoney(grandTotal)} บาท) ไปเป็นยอดยกมาของ ${nextMeta.month} พ.ศ. ${nextMeta.year} ใช่หรือไม่?`,
+      confirmLabel: 'ยืนยันปิดงวดและยกยอด',
+      tone: 'primary',
+      onConfirm: () => {
+        updateActiveTemple((p) => {
+          const cKey = getPeriodKey(p.settings.month, p.settings.year);
+          const nMeta = getNextPeriodMeta(p.settings.month, p.settings.year);
+          const cCashLedger = calculateLedger(p.cash.carryForward, p.cash.items);
+          const cBankOpenings = p.banks.map((b) => ({
+            id: b.id,
+            opening: calculateLedger(b.carryForward, b.items).balance,
+          }));
+
+          const nextPeriods = { ...p.periods };
+          const prevRecord = nextPeriods[cKey] || createPeriodRecord(p.settings.month, p.settings.year);
+          nextPeriods[cKey] = {
+            ...prevRecord,
+            closed: true,
+            closedAt: new Date().toLocaleString('th-TH'),
+          };
+
+          if (!nextPeriods[nMeta.key]) {
+            nextPeriods[nMeta.key] = createPeriodRecord(
+              nMeta.month,
+              nMeta.year,
+              cCashLedger.balance,
+              cBankOpenings,
+              [],
+              {},
+              false
+            );
+          }
+
+          const targetRecord = nextPeriods[nMeta.key];
+          const nextBanks = p.banks.map((b) => ({
+            ...b,
+            carryForward: Number(targetRecord.openingBanks?.[b.id] ?? 0),
+            items: Array.isArray(targetRecord.bankItems?.[b.id]) ? [...targetRecord.bankItems[b.id]] : [],
+          }));
+
+          return {
+            ...p,
+            years: Array.from(new Set([...(p.years || []), String(nMeta.year)])),
+            settings: { ...p.settings, month: nMeta.month, year: nMeta.year },
+            cash: {
+              carryForward: Number(targetRecord.openingCash ?? 0),
+              items: Array.isArray(targetRecord.cashItems) ? [...targetRecord.cashItems] : [],
+            },
+            banks: nextBanks,
+            periods: nextPeriods,
+          };
+        });
+        showToast(`ปิดงวดและยกยอดไป ${nextMeta.month} พ.ศ. ${nextMeta.year} เรียบร้อยแล้ว`);
+      },
+    });
+  }, [temple, nextMeta, updateActiveTemple, showToast]);
+
+  const handleToggleLock = useCallback(() => {
+    updateActiveTemple((p) => {
+      const key = getPeriodKey(p.settings.month, p.settings.year);
+      const nextPeriods = { ...p.periods };
+      const rec = nextPeriods[key] || createPeriodRecord(p.settings.month, p.settings.year);
+      const nextClosed = !rec.closed;
+      nextPeriods[key] = {
+        ...rec,
+        closed: nextClosed,
+        closedAt: nextClosed ? new Date().toLocaleString('th-TH') : '',
+      };
+      return { ...p, periods: nextPeriods };
+    });
+    showToast(
+      periodClosed
+        ? `ปลดล็อกงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว`
+        : `ล็อกงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว`
+    );
+  }, [periodClosed, showToast, temple.settings.month, temple.settings.year, updateActiveTemple]);
+
+  const handleSaveBank = useCallback(
+    (data: { name: string; accountName: string; branch: string; accountNo: string; carryForward: number }) => {
+      if (editingBank) {
+        updateActiveTemple((p) => ({
+          ...p,
+          banks: p.banks.map((b) => (b.id === editingBank.id ? { ...b, ...data } : b)),
+        }));
+        showToast('แก้ไขบัญชีธนาคารเรียบร้อยแล้ว');
+      } else {
+        const newId = `bank-${Date.now()}`;
+        updateActiveTemple((p) => ({
+          ...p,
+          selectedBankId: newId,
+          banks: [...p.banks, { id: newId, ...data, items: [] }],
+        }));
+        showToast('เพิ่มบัญชีธนาคารเรียบร้อยแล้ว');
+      }
+      setBankOpen(false);
+      setEditingBank(null);
+    },
+    [editingBank, showToast, updateActiveTemple]
+  );
+
+  const handleDeleteBank = useCallback(
+    (bankId: string) => {
+      if (temple.banks.length <= 1) {
+        showToast('ต้องมีบัญชีธนาคารอย่างน้อย 1 บัญชี');
+        return;
+      }
+      const b = temple.banks.find((x) => x.id === bankId);
+      setConfirmState({
+        title: 'ยืนยันการลบบัญชีธนาคาร',
+        message: `ต้องการลบบัญชี ธ.${b?.name || ''} (${b?.accountNo || ''}) และรายการทั้งหมดในบัญชีนี้ใช่หรือไม่?`,
+        confirmLabel: 'ยืนยันลบบัญชี',
+        tone: 'danger',
+        onConfirm: () => {
+          updateActiveTemple((p) => {
+            if (p.banks.length <= 1) return p;
+            const nextBanks = p.banks.filter((x) => x.id !== bankId);
+            return {
+              ...p,
+              banks: nextBanks,
+              selectedBankId: p.selectedBankId === bankId ? nextBanks[0].id : p.selectedBankId,
+            };
+          });
+          showToast('ลบบัญชีธนาคารเรียบร้อยแล้ว');
+        },
+      });
+    },
+    [temple.banks, showToast, updateActiveTemple]
+  );
+
+  const handleCreateSnapshot = useCallback(async () => {
+    const cashLedger = calculateLedger(temple.cash.carryForward, temple.cash.items);
+    const bankBalance = temple.banks.reduce(
+      (sum, b) => sum + calculateLedger(b.carryForward, b.items).balance,
+      0
+    );
+    const txCount =
+      temple.cash.items.length + temple.banks.reduce((sum, b) => sum + b.items.length, 0);
+    const snapshotBody = {
+      settings: { ...temple.settings },
+      cash: JSON.parse(JSON.stringify(temple.cash)),
+      banks: JSON.parse(JSON.stringify(temple.banks)),
+      selectedBankId: temple.selectedBankId,
+    };
+    const checksum = await computeSnapshotHash(JSON.stringify(snapshotBody));
+    const newSnapshot: BackupSnapshot = {
+      id: `snap-${Date.now()}`,
+      month: temple.settings.month,
+      year: temple.settings.year,
+      backupType: periodClosed ? 'ปิดงวดแล้ว' : 'สำรองระหว่างเดือน',
+      createdAt: new Date().toLocaleString('th-TH'),
+      checksum,
+      summary: {
+        cashBalance: cashLedger.balance,
+        bankBalance,
+        grandTotal: cashLedger.balance + bankBalance,
+        txCount,
+      },
+      snapshot: snapshotBody,
+    };
+
+    updateActiveTemple((p) => ({
+      ...p,
+      backups: [newSnapshot, ...(p.backups || [])],
+    }));
+    showToast(`สร้าง Snapshot งวด ${temple.settings.month} พ.ศ. ${temple.settings.year} เรียบร้อยแล้ว`);
+  }, [temple, periodClosed, updateActiveTemple, showToast]);
+
+  const handleRestoreSnapshot = useCallback(
+    (bk: BackupSnapshot) => {
+      setConfirmState({
+        title: 'ยืนยันการกู้คืนข้อมูลรายเดือน',
+        message: `ต้องการกู้คืนข้อมูล ${bk.month} พ.ศ. ${bk.year} (ยอดรวม ${formatMoney(bk.summary?.grandTotal || 0)} บาท) ทับข้อมูลปัจจุบันของงวดนี้หรือไม่?`,
+        confirmLabel: 'ยืนยันกู้คืน',
+        tone: 'danger',
+        onConfirm: () => {
+          updateActiveTemple((p) => ({
+            ...p,
+            settings: {
+              ...p.settings,
+              month: bk.snapshot.settings?.month || p.settings.month,
+              year: bk.snapshot.settings?.year || p.settings.year,
+            },
+            cash: JSON.parse(JSON.stringify(bk.snapshot.cash || p.cash)),
+            banks: JSON.parse(JSON.stringify(bk.snapshot.banks || p.banks)),
+            selectedBankId: bk.snapshot.selectedBankId || p.selectedBankId,
+          }));
+          showToast(`กู้คืนข้อมูล ${bk.month} พ.ศ. ${bk.year} เรียบร้อยแล้ว`);
+        },
+      });
+    },
+    [showToast, updateActiveTemple]
+  );
+
+  const handleImportJson = useCallback(
+    (rawText: string) => {
+      try {
+        const parsed = JSON.parse(rawText || '{}');
+        if (parsed.store && Array.isArray(parsed.store.temples) && parsed.store.temples.length > 0) {
+          const importedTemples = parsed.store.temples.map((t: TempleData) => normalizeTemplePeriods(t));
+          setConfirmState({
+            title: 'ยืนยันการนำเข้าข้อมูลทั้งหมด',
+            message: `พบข้อมูลจำนวน ${importedTemples.length} วัด ต้องการนำเข้าทับข้อมูลทั้งหมดในเครื่องนี้หรือไม่?`,
+            confirmLabel: 'ยืนยันนำเข้า',
+            tone: 'danger',
+            onConfirm: () => {
+              setStore({
+                activeTempleId: parsed.store.activeTempleId || importedTemples[0].id,
+                temples: importedTemples,
+              });
+              showToast(`นำเข้าข้อมูลทั้งหมด ${importedTemples.length} วัดเรียบร้อยแล้ว`);
+            },
+          });
+          return;
+        }
+        const incomingTemple = parsed.temple || parsed;
+        if (!incomingTemple || !incomingTemple.settings) {
+          showToast('ไฟล์สำรอง JSON ไม่ถูกต้อง');
+          return;
+        }
+        const normalized = normalizeTemplePeriods({ ...incomingTemple, id: temple.id });
+        setConfirmState({
+          title: 'ยืนยันการนำเข้าไฟล์สำรอง (.json)',
+          message: `ต้องการนำเข้าข้อมูลของ ${normalized.settings.templeName} (รวมทุกงวดเดือนที่อยู่ในไฟล์) ทับข้อมูลปัจจุบันของวัดนี้หรือไม่?`,
+          confirmLabel: 'ยืนยันนำเข้า',
+          tone: 'danger',
+          onConfirm: () => {
+            setStore((prev) => ({
+              ...prev,
+              temples: prev.temples.map((t) => (t.id === temple.id ? normalized : t)),
+            }));
+            showToast('นำเข้าข้อมูลสำรองเรียบร้อยแล้ว');
+          },
+        });
+      } catch {
+        showToast('ไม่สามารถอ่านไฟล์สำรอง JSON ได้');
+      }
+    },
+    [temple.id, showToast]
+  );
+
+  const isEmbeddedFrame = useCallback(() => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
+
+  const triggerPrint = useCallback(() => {
+    try {
+      window.print();
+    } catch {
+      // Blocked by sandboxed iframe
+    }
+    if (isEmbeddedFrame()) {
+      showToast(
+        'หน้าต่างตัวอย่างอาจบล็อกระบบพิมพ์ กรุณากด "บันทึก PDF" หรือกด Publish แล้วเปิดใช้งานจากลิงก์จริงครับ',
+        6000
+      );
+    }
+  }, [isEmbeddedFrame, showToast]);
+
+  const handlePrintAllBanks = useCallback(() => {
+    if (temple.banks.length === 0) {
+      showToast('ยังไม่มีบัญชีธนาคารในระบบ');
+      return;
+    }
+    setPrintingAllBanks(true);
+    const cleanup = () => {
+      setPrintingAllBanks(false);
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.setTimeout(() => {
+      try {
+        window.print();
+      } catch {
+        // Blocked by sandboxed iframe
+      }
+      if (isEmbeddedFrame()) {
+        showToast(
+          'หน้าต่างตัวอย่างอาจบล็อกระบบพิมพ์ กรุณากด "PDF ทุกบัญชี" หรือกด Publish แล้วพิมพ์จากลิงก์จริงครับ',
+          6000
+        );
+      }
+      window.setTimeout(cleanup, 1200);
+    }, 80);
+  }, [temple.banks.length, isEmbeddedFrame, showToast]);
+
+  // Keyboard shortcuts for desktop speed
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (confirmState) setConfirmState(null);
+        else if (txOpen) setTxOpen(false);
+        else if (bankOpen) setBankOpen(false);
+        else if (templeOpen) setTempleOpen(false);
+        else if (yearOpen) setYearOpen(false);
+        else if (developerOpen) setDeveloperOpen(false);
+        else if (mobileFormsOpen) setMobileFormsOpen(false);
+        else if (mobileMoreOpen) setMobileMoreOpen(false);
+        return;
+      }
+
+      if (inField || txOpen || bankOpen || templeOpen || yearOpen || developerOpen || confirmState) return;
+
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        openNewTx(activeTab === 'bank' ? 'bank_income' : 'cash_income');
+      } else if (e.key === '/') {
+        e.preventDefault();
+        setActiveTab('entry');
+        window.setTimeout(() => {
+          document.getElementById('entries-search-input')?.focus();
+        }, 50);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, txOpen, bankOpen, templeOpen, yearOpen, developerOpen, confirmState, mobileFormsOpen, mobileMoreOpen, openNewTx]);
+
+  const developerInfo: DeveloperInfo = useMemo(
+    () => ({ ...DEFAULT_DEVELOPER_INFO, ...(store.developer || {}) }),
+    [store.developer]
+  );
+
+  const pendingRegCount = useMemo(
+    () => allRegistrations.filter((r) => r.status === 'pending').length,
+    [allRegistrations]
+  );
+
+  const handleGoogleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError('ไม่สามารถเข้าสู่ระบบด้วยบัญชี Google ได้ กรุณาลองใหม่อีกครั้ง');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutUser();
+      setActiveTab('dashboard');
+      setOfflineGuest(false);
+      showToast('ออกจากระบบเรียบร้อยแล้ว');
+    } catch {
+      showToast('ออกจากระบบไม่สำเร็จ กรุณาลองใหม่');
+    }
+  };
+
+  const handleSubmitRegistration = async (data: RegistrationFormInput) => {
+    if (!user) return;
+    setRegSubmitting(true);
+    setRegError('');
+    try {
+      if (myRegistration) {
+        await updateOwnRegistration(user, data);
+        showToast('แก้ไขและส่งคำขอใหม่เรียบร้อยแล้ว');
+      } else {
+        await submitTempleRegistration(user, data);
+        showToast('ส่งคำขอสมัครเรียบร้อยแล้ว กรุณารอผู้ดูแลอนุมัติ');
+      }
+      setEditingReg(false);
+    } catch (err) {
+      setRegError(
+        isQuotaError(err)
+          ? 'โควตาการใช้งานวันนี้เต็มชั่วคราว กรุณาลองใหม่วันพรุ่งนี้'
+          : err instanceof Error
+            ? err.message
+            : 'ส่งคำขอไม่สำเร็จ กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setRegSubmitting(false);
+    }
+  };
+
+  const handleReviewRegistration = async (
+    targetUid: string,
+    status: RegistrationStatus,
+    reviewNote: string
+  ) => {
+    if (!user) return;
+    try {
+      await reviewRegistration(user.uid, targetUid, status, reviewNote);
+      const label =
+        status === 'approved'
+          ? 'อนุมัติคำขอเรียบร้อยแล้ว'
+          : status === 'rejected'
+            ? 'บันทึกสถานะไม่อนุมัติแล้ว'
+            : 'ระงับการใช้งานชั่วคราวแล้ว';
+      showToast(label);
+    } catch {
+      showToast('ไม่สามารถอัปเดตสถานะได้ กรุณาลองใหม่');
+    }
+  };
+
+  const handleDeleteRegistration = (targetUid: string, templeName: string) => {
+    setConfirmState({
+      title: 'ยืนยันลบคำขอใช้งาน',
+      message: `ต้องการลบคำขอของ "${templeName}" ออกจากระบบใช่หรือไม่?`,
+      confirmLabel: 'ยืนยันลบ',
+      tone: 'danger',
+      onConfirm: () => {
+        void (async () => {
+          try {
+            await deleteRegistration(targetUid);
+            showToast('ลบคำขอเรียบร้อยแล้ว');
+          } catch {
+            showToast('ไม่สามารถลบคำขอได้');
+          }
+        })();
+      },
+    });
+  };
+
+  const isFormTabActive = activeTab === 'cash' || activeTab === 'bank' || activeTab === 'report';
+
+  // ---------- Auth & Approval Gates ----------
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#faf7f8] text-[#7d2e4c] dark:bg-[#140f12] dark:text-[#f6b8cd]">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-8 w-8 animate-spin" />
+          <p className="text-sm font-medium">กำลังเตรียมระบบ...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user && !offlineGuest) {
+    return (
+      <WelcomeLoginView
+        loading={authLoading}
+        error={authError}
+        onSignIn={() => void handleGoogleSignIn()}
+        onContinueOffline={() => setOfflineGuest(true)}
+        developer={developerInfo}
+      />
+    );
+  }
+
+  if (user && !isAdmin && !offlineGuest) {
+    if (myRegistration === undefined) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[#faf7f8] text-[#7d2e4c] dark:bg-[#140f12] dark:text-[#f6b8cd]">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-8 w-8 animate-spin" />
+            <p className="text-sm font-medium">กำลังตรวจสอบสิทธิ์การใช้งาน...</p>
+          </div>
+        </div>
+      );
+    }
+    if (myRegistration === null || editingReg) {
+      return (
+        <TempleRegistrationFormView
+          user={user}
+          existing={myRegistration}
+          submitting={regSubmitting}
+          error={regError}
+          onSubmit={(data) => void handleSubmitRegistration(data)}
+          onCancel={myRegistration ? () => setEditingReg(false) : undefined}
+          onSignOut={() => void handleSignOut()}
+        />
+      );
+    }
+    if (myRegistration.status !== 'approved') {
+      return (
+        <PendingStatusView
+          registration={myRegistration}
+          developer={developerInfo}
+          onEdit={() => setEditingReg(true)}
+          onSignOut={() => void handleSignOut()}
+          onContinueOffline={() => setOfflineGuest(true)}
+        />
+      );
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#faf7f8] text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2] lg:flex-row">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[264px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[#eae0e4] lg:bg-white lg:dark:border-[#2e2228] lg:dark:bg-[#191317]">
+        {/* Brand Header */}
+        <div className="flex h-16 items-center gap-3 px-5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-sm shadow-[#8e3b5b]/25 ring-1 ring-inset ring-white/15 dark:from-[#b4587a] dark:to-[#8e3b5b]">
+            <Landmark className="h-[18px] w-[18px]" />
+          </div>
+          <div className="min-w-0 leading-tight">
+            <span className="block truncate text-[15px] font-bold tracking-tight text-[#2f1c24] dark:text-[#faf1f4]">
+              บัญชีรายรับ-รายจ่ายวัด
+            </span>
+            <span className="block truncate text-[11px] font-medium text-[#826370] dark:text-[#b496a2]">
+              ระบบการเงินและแบบฟอร์มราชการ
+            </span>
+          </div>
+        </div>
+
+        {/* Temple & Period Switcher (soft tonal block) */}
+        <div className="mx-3.5 mt-1 space-y-3 rounded-2xl bg-[#f7f2f4] p-3.5 dark:bg-[#22191e]">
+          <div>
+            <label className="mb-1.5 block text-[11px] font-semibold tracking-wide text-[#7a5b68] dark:text-[#bfa3ae]">
+              วัดที่กำลังจัดการ
+            </label>
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="เลือกวัด"
+                value={temple.id}
+                onChange={(e) => setStore((prev) => ({ ...prev, activeTempleId: e.target.value }))}
+                className="min-h-[38px] min-w-0 flex-1 cursor-pointer rounded-xl border border-[#e3d7dc] bg-white px-2.5 text-xs font-semibold text-[#2f1c24] transition-colors hover:border-[#cfb9c2] focus:border-[#8e3b5b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/25 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-white dark:hover:border-[#553e48]"
+              >
+                {store.temples.map((tm) => (
+                  <option key={tm.id} value={tm.id}>
+                    {tm.settings.templeName}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                title="เพิ่มวัดใหม่"
+                aria-label="เพิ่มวัดใหม่"
+                onClick={() => setTempleOpen(true)}
+                className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[#e3d7dc] bg-white text-[#7d2e4c] transition-colors hover:border-[#cfb9c2] hover:bg-[#fcf3f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-[#f6b8cd] dark:hover:bg-[#2a1f25]"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[11px]">
+              <span className="font-semibold tracking-wide text-[#7a5b68] dark:text-[#bfa3ae]">งวดบัญชี</span>
+              <span
+                className={`inline-flex items-center gap-1 font-semibold ${
+                  periodClosed ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {periodClosed ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+                {periodClosed ? 'ปิดงวดแล้ว' : 'เปิดงวด'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="เดือนก่อนหน้า"
+                onClick={() => switchPeriod(prevMeta.month, prevMeta.year)}
+                className="flex h-[36px] w-[30px] shrink-0 items-center justify-center rounded-xl border border-[#e3d7dc] bg-white text-[#5c3e4a] transition-colors hover:border-[#cfb9c2] hover:bg-[#f6edf1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-[#e5ccd6] dark:hover:bg-[#2a1f25]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <select
+                aria-label="เลือกเดือน"
+                value={temple.settings.month}
+                onChange={(e) => switchPeriod(e.target.value, temple.settings.year)}
+                className="min-h-[36px] min-w-0 flex-1 cursor-pointer rounded-xl border border-[#e3d7dc] bg-white px-2 text-xs font-semibold text-[#2f1c24] transition-colors hover:border-[#cfb9c2] focus:border-[#8e3b5b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/25 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-white"
+              >
+                {THAI_MONTHS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="เลือกปี พ.ศ."
+                value={temple.settings.year}
+                onChange={(e) => switchPeriod(temple.settings.month, e.target.value)}
+                className="min-h-[36px] w-[62px] shrink-0 cursor-pointer rounded-xl border border-[#e3d7dc] bg-white px-1 text-center text-xs font-semibold tabular-nums text-[#2f1c24] transition-colors hover:border-[#cfb9c2] focus:border-[#8e3b5b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/25 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-white"
+              >
+                {years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="เดือนถัดไป"
+                onClick={() => switchPeriod(nextMeta.month, nextMeta.year)}
+                className="flex h-[36px] w-[30px] shrink-0 items-center justify-center rounded-xl border border-[#e3d7dc] bg-white text-[#5c3e4a] transition-colors hover:border-[#cfb9c2] hover:bg-[#f6edf1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-[#e5ccd6] dark:hover:bg-[#2a1f25]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Grouped Navigation Links */}
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3.5 py-5" aria-label="เมนูหลัก">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="space-y-1">
+              <p className="px-3 pb-1 text-[11px] font-semibold tracking-wide text-[#8c6e7a] dark:text-[#9f828f]">
+                {group.title}
+              </p>
+              {group.ids.map((id) => {
+                const item = NAV_ITEMS_BY_ID[id];
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`group flex min-h-[42px] w-full items-center gap-3 whitespace-nowrap rounded-xl px-3 text-[13.5px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/35 ${
+                      active
+                        ? 'bg-gradient-to-r from-[#8e3b5b] to-[#772c49] font-semibold text-white shadow-sm shadow-[#8e3b5b]/25 dark:from-[#ab4e72] dark:to-[#8e3b5b]'
+                        : 'font-medium text-[#523943] hover:bg-[#f6eef1] hover:text-[#2f1c24] dark:text-[#d5bdc7] dark:hover:bg-[#241b20] dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                        active
+                          ? 'text-white'
+                          : 'text-[#876574] group-hover:text-[#7d2e4c] dark:text-[#b496a2] dark:group-hover:text-[#f6b8cd]'
+                      }`}
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+              {group.title === 'จัดการระบบ' && isAdmin && (
+                <button
+                  type="button"
+                  aria-current={activeTab === 'admin' ? 'page' : undefined}
+                  onClick={() => setActiveTab('admin')}
+                  className={`group flex min-h-[42px] w-full items-center justify-between gap-2 whitespace-nowrap rounded-xl px-3 text-[13.5px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/35 ${
+                    activeTab === 'admin'
+                      ? 'bg-gradient-to-r from-[#8e3b5b] to-[#772c49] font-semibold text-white shadow-sm shadow-[#8e3b5b]/25 dark:from-[#ab4e72] dark:to-[#8e3b5b]'
+                      : 'font-medium text-[#523943] hover:bg-[#f6eef1] hover:text-[#2f1c24] dark:text-[#d5bdc7] dark:hover:bg-[#241b20] dark:hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <ShieldCheck
+                      className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                        activeTab === 'admin'
+                          ? 'text-white'
+                          : 'text-[#876574] group-hover:text-[#7d2e4c] dark:text-[#b496a2] dark:group-hover:text-[#f6b8cd]'
+                      }`}
+                    />
+                    <span>จัดการคำขอ (Admin)</span>
+                  </span>
+                  {pendingRegCount > 0 && (
+                    <span
+                      className={`text-xs font-bold tabular-nums ${
+                        activeTab === 'admin'
+                          ? 'text-amber-100'
+                          : 'text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      ({pendingRegCount})
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+          ))}
+        </nav>
+
+        {/* Bottom sidebar period tools & theme */}
+        <div className="space-y-2 border-t border-[#f0e7ea] p-3.5 dark:border-[#2a1f25]">
+          <button
+            type="button"
+            onClick={handleCloseAndCarryForward}
+            className="flex min-h-[40px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-200/90 bg-amber-50/90 px-3 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/30 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/65"
+          >
+            <Calendar className="h-3.5 w-3.5 shrink-0" />
+            ปิดงวดและยกยอด
+          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleLock}
+              className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#f7f2f4] px-3 text-xs font-medium text-[#4f3440] transition-colors hover:bg-[#eee5e9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:bg-[#241b20] dark:text-[#e5ccd6] dark:hover:bg-[#30242a]"
+            >
+              {periodClosed ? <Unlock className="h-3.5 w-3.5 shrink-0" /> : <Lock className="h-3.5 w-3.5 shrink-0" />}
+              {periodClosed ? 'ปลดล็อกงวด' : 'ล็อกงวด'}
+            </button>
+            <button
+              type="button"
+              aria-label={`โหมดแสดงผล: ${themeLabel} (กดเพื่อสลับ)`}
+              title={`${themeLabel} · กดเพื่อสลับ อัตโนมัติ / สว่าง / มืด`}
+              onClick={cycleThemeMode}
+              className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl bg-[#f7f2f4] text-[#4f3440] transition-colors hover:bg-[#eee5e9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:bg-[#241b20] dark:text-[#f6b8cd] dark:hover:bg-[#30242a]"
+            >
+              {themeMode === 'auto' ? (
+                <SunMoon className="h-4 w-4" />
+              ) : themeMode === 'light' ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+          <PWAInstallButton variant="sidebar" />
+          {user ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#f7f2f4] px-2.5 py-2 text-[11px] dark:bg-[#241b20]">
+              <div className="min-w-0">
+                <div className="truncate font-semibold text-[#2f1c24] dark:text-white">
+                  {user.email}
+                </div>
+                <div className="flex items-center gap-1 text-[#7a5b68] dark:text-[#b496a2]">
+                  <Cloud className="h-3 w-3 shrink-0" />
+                  <span>
+                    {isAdmin ? 'ผู้ดูแล' : 'สมาชิก'}
+                    {cloudStatus === 'saving'
+                      ? ' · กำลังบันทึก'
+                      : cloudStatus === 'error'
+                        ? ' · บันทึกคลาวด์ไม่สำเร็จ'
+                        : ' · ซิงก์ออนไลน์'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                title="ออกจากระบบ"
+                aria-label="ออกจากระบบ"
+                onClick={() => void handleSignOut()}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#7a5b68] hover:bg-white hover:text-rose-700 dark:text-[#b496a2] dark:hover:bg-[#30242a] dark:hover:text-rose-300"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#f7f2f4] px-2.5 text-xs font-medium text-[#5e444f] transition-colors hover:bg-[#eee5e9] dark:bg-[#241b20] dark:text-[#d5bdc7]"
+            >
+              <LogIn className="h-3.5 w-3.5 shrink-0" />
+              <span>เข้าสู่ระบบ / ซิงก์ออนไลน์</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setDeveloperOpen(true)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-[#826370] transition-colors hover:bg-[#f7f2f4] hover:text-[#7d2e4c] dark:text-[#a88a96] dark:hover:bg-[#241b20] dark:hover:text-[#f6b8cd]"
+          >
+            <Code2 className="h-3 w-3 shrink-0" />
+            <span className="truncate">
+              {developerInfo.name.trim()
+                ? `พัฒนาโดย ${developerInfo.name.trim()}`
+                : 'ข้อมูลผู้พัฒนา'}
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Compact Sticky Header (56px mobile, 64px desktop) */}
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#eae0e4]/90 bg-white/88 px-4 shadow-[0_1px_12px_-6px_rgba(47,28,36,0.12)] backdrop-blur-xl dark:border-[#2e2228] dark:bg-[#191317]/88 dark:shadow-[0_1px_12px_-6px_rgba(0,0,0,0.45)] lg:h-16 lg:px-7">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-sm shadow-[#8e3b5b]/25 transition-transform active:scale-95 lg:hidden dark:from-[#b4587a] dark:to-[#8e3b5b]"
+              aria-label="เปิดเมนูเลือกวัดและเดือน"
+            >
+              <Landmark className="h-[18px] w-[18px]" />
+            </button>
+            <div className="min-w-0">
+              {/* Mobile Title */}
+              <h1 className="truncate text-[15px] font-bold tracking-tight text-[#2f1c24] dark:text-white lg:hidden">
+                {temple.settings.templeName}
+              </h1>
+              <p className="truncate text-[11px] font-medium text-[#7a5b68] dark:text-[#cbb3bd] lg:hidden">
+                {temple.settings.month} พ.ศ. {temple.settings.year}
+                {periodClosed ? ' · ปิดงวดแล้ว' : ''}
+              </p>
+
+              {/* Desktop Contextual Breadcrumb */}
+              <div className="hidden min-w-0 items-center gap-2 lg:flex">
+                <span className="truncate text-xs font-medium text-[#7a5b68] dark:text-[#b496a2]">
+                  {temple.settings.templeName} · {temple.settings.month} {temple.settings.year}
+                </span>
+                <span className="text-xs text-[#cbb8c0] dark:text-[#4e3942]" aria-hidden="true">
+                  /
+                </span>
+                <h1 className="shrink-0 whitespace-nowrap text-[17px] font-bold tracking-tight text-[#2f1c24] dark:text-white">
+                  {PAGE_TITLES[activeTab]}
+                </h1>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              aria-label={`โหมดแสดงผล: ${themeLabel} (กดเพื่อสลับ)`}
+              title={themeLabel}
+              onClick={cycleThemeMode}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f7f2f4] text-[#4f3440] transition-colors hover:bg-[#eee5e9] active:scale-95 lg:hidden dark:bg-[#241b20] dark:text-[#f6b8cd] dark:hover:bg-[#30242a]"
+            >
+              {themeMode === 'auto' ? (
+                <SunMoon className="h-[18px] w-[18px]" />
+              ) : themeMode === 'light' ? (
+                <Sun className="h-[18px] w-[18px]" />
+              ) : (
+                <Moon className="h-[18px] w-[18px]" />
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={periodClosed}
+              onClick={() => openNewTx(activeTab === 'bank' ? 'bank_income' : 'cash_income')}
+              className="hidden min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#9e4568] to-[#742845] px-4 text-sm font-semibold text-white shadow-sm shadow-[#8e3b5b]/25 transition-all hover:from-[#8e3b5b] hover:to-[#65203b] hover:shadow-md hover:shadow-[#8e3b5b]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/40 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 lg:inline-flex dark:from-[#b4587a] dark:to-[#8e3b5b]"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>บันทึกด่วน</span>
+              <span className="ml-0.5 text-[11px] font-medium text-white/75" aria-hidden="true">
+                N
+              </span>
+            </button>
+          </div>
+        </header>
+
+        {/* Closed period inline notice */}
+        {periodClosed && (
+          <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200 lg:px-7">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                งวด {temple.settings.month} พ.ศ. {temple.settings.year} ปิดงวดแล้ว (อ่านและพิมพ์ได้อย่างเดียว)
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleLock}
+                className="shrink-0 font-bold underline"
+              >
+                ปลดล็อก
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active View Content */}
+        <main
+          className={`mx-auto w-full max-w-6xl flex-1 px-4 pb-4 pt-4 sm:pt-6 lg:px-7 lg:pb-4 ${
+            printingAllBanks ? 'no-print' : ''
+          }`}
+        >
+          {activeTab === 'dashboard' && (
+            <DashboardView
+              temple={temple}
+              periodClosed={periodClosed}
+              onOpenTx={openNewTx}
+              onNavigate={setActiveTab}
+              onSelectBankAndOpenForm={(bankId) => {
+                updateActiveTemple((p) => ({ ...p, selectedBankId: bankId }));
+                setActiveTab('bank');
+              }}
+              onEditTx={(tx) => openEditTx(tx.source, tx.bankId, tx)}
+              onClosePeriod={handleCloseAndCarryForward}
+            />
+          )}
+
+          {activeTab === 'entry' && (
+            <EntriesView
+              temple={temple}
+              periodClosed={periodClosed}
+              onOpenTx={() => openNewTx('cash_income')}
+              onEditTx={(tx) => openEditTx(tx.source, tx.bankId, tx)}
+              onDuplicateTx={openDuplicateTx}
+              onDeleteTx={(tx) => handleDeleteTx(tx.source, tx.bankId, tx)}
+            />
+          )}
+
+          {activeTab === 'cash' && (
+            <OfficialLedgerSheet
+              temple={temple}
+              isCash
+              periodClosed={periodClosed}
+              onUpdateCarry={(val) =>
+                updateActiveTemple((p) => ({ ...p, cash: { ...p.cash, carryForward: val } }))
+              }
+              onOpenTx={(cat, bId) => openNewTx(cat, bId)}
+              onEditTx={openEditTx}
+              onDeleteTx={handleDeleteTx}
+              onPrint={triggerPrint}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === 'bank' && (
+            <OfficialLedgerSheet
+              temple={temple}
+              isCash={false}
+              periodClosed={periodClosed}
+              onSelectBank={(bankId) => updateActiveTemple((p) => ({ ...p, selectedBankId: bankId }))}
+              onAddBank={() => {
+                setEditingBank(null);
+                setBankOpen(true);
+              }}
+              onEditBank={(bank) => {
+                setEditingBank(bank);
+                setBankOpen(true);
+              }}
+              onDeleteBank={handleDeleteBank}
+              onUpdateCarry={(val) =>
+                updateActiveTemple((p) => ({
+                  ...p,
+                  banks: p.banks.map((b) =>
+                    b.id === p.selectedBankId ? { ...b, carryForward: val } : b
+                  ),
+                }))
+              }
+              onOpenTx={(cat, bId) => openNewTx(cat, bId)}
+              onEditTx={openEditTx}
+              onDeleteTx={handleDeleteTx}
+              onPrint={triggerPrint}
+              onPrintAllBanks={handlePrintAllBanks}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === 'report' && (
+            <OfficialReportSheet temple={temple} onPrint={triggerPrint} onNotify={showToast} />
+          )}
+
+          {activeTab === 'backup' && (
+            <BackupView
+              store={store}
+              temple={temple}
+              onCreateSnapshot={handleCreateSnapshot}
+              onRestoreSnapshot={handleRestoreSnapshot}
+              onDeleteSnapshot={(id) => {
+                updateActiveTemple((p) => ({
+                  ...p,
+                  backups: (p.backups || []).filter((x) => x.id !== id),
+                }));
+                showToast('ลบ Snapshot เรียบร้อยแล้ว');
+              }}
+              onImportJson={handleImportJson}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              store={store}
+              temple={temple}
+              themeMode={themeMode}
+              onChangeThemeMode={applyThemeMode}
+              onUpdateSetting={(key, value) =>
+                updateActiveTemple((p) => ({
+                  ...p,
+                  settings: { ...p.settings, [key]: value },
+                }))
+              }
+              onAddTemple={() => setTempleOpen(true)}
+              onSwitchTemple={(id) => {
+                setStore((prev) => ({ ...prev, activeTempleId: id }));
+                showToast('สลับวัดเรียบร้อยแล้ว');
+              }}
+              onDeleteTemple={(id) => {
+                if (store.temples.length <= 1) return;
+                const target = store.temples.find((x) => x.id === id);
+                setConfirmState({
+                  title: 'ยืนยันการลบวัด',
+                  message: `ต้องการลบข้อมูล "${target?.settings.templeName || ''}" ทั้งหมดออกจากเครื่องนี้ใช่หรือไม่?`,
+                  confirmLabel: 'ยืนยันลบวัด',
+                  tone: 'danger',
+                  onConfirm: () => {
+                    setStore((prev) => {
+                      if (prev.temples.length <= 1) return prev;
+                      const nextTemples = prev.temples.filter((x) => x.id !== id);
+                      return {
+                        ...prev,
+                        activeTempleId:
+                          prev.activeTempleId === id ? nextTemples[0].id : prev.activeTempleId,
+                        temples: nextTemples,
+                      };
+                    });
+                    showToast('ลบวัดเรียบร้อยแล้ว');
+                  },
+                });
+              }}
+              onAddYear={() => setYearOpen(true)}
+              onAddBank={() => {
+                setEditingBank(null);
+                setBankOpen(true);
+              }}
+              onEditBank={(b) => {
+                setEditingBank(b);
+                setBankOpen(true);
+              }}
+              onDeleteBank={handleDeleteBank}
+              onUpdatePresets={(presets: QuickPreset[]) => {
+                updateActiveTemple((p) => ({ ...p, presets }));
+                showToast('อัปเดตรายการด่วนเรียบร้อยแล้ว');
+              }}
+              onUpdateDeveloper={(key, value) =>
+                setStore((prev) => ({
+                  ...prev,
+                  developer: {
+                    ...DEFAULT_DEVELOPER_INFO,
+                    ...(prev.developer || {}),
+                    [key]: value,
+                  },
+                }))
+              }
+            />
+          )}
+
+          {activeTab === 'admin' && isAdmin && user && (
+            <AdminView
+              adminUid={user.uid}
+              registrations={allRegistrations}
+              loading={regsLoading}
+              onReview={handleReviewRegistration}
+              onDelete={handleDeleteRegistration}
+            />
+          )}
+        </main>
+
+        {/* Quiet workspace footer (hidden on print) */}
+        <footer className="no-print px-4 pb-24 pt-2 text-center text-[11px] text-[#826370] dark:text-[#9f828f] lg:px-7 lg:pb-6">
+          <button
+            type="button"
+            onClick={() => setDeveloperOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 transition-colors hover:text-[#7d2e4c] dark:hover:text-[#f6b8cd]"
+          >
+            <Code2 className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {developerInfo.name.trim()
+                ? `พัฒนาโดย ${developerInfo.name.trim()}${
+                    developerInfo.version.trim() ? ` · เวอร์ชัน ${developerInfo.version.trim()}` : ''
+                  }`
+                : 'ข้อมูลผู้พัฒนา'}
+            </span>
+          </button>
+        </footer>
+      </div>
+
+      {/* Print-all container for Form 2 (all bank accounts) */}
+      <div
+        className="print-bank-all-container"
+        style={printingAllBanks ? { display: 'block' } : undefined}
+        aria-hidden={!printingAllBanks}
+      >
+        {printingAllBanks &&
+          temple.banks.map((bank) => (
+            <div key={bank.id} className="print-bank-all-sheet">
+              <OfficialLedgerSheet
+                temple={temple}
+                isCash={false}
+                bankOverride={bank}
+                hideToolbar
+                periodClosed={periodClosed}
+              />
+            </div>
+          ))}
+      </div>
+
+      {/* Mobile Bottom Thumb Navigation (fixed 64px) */}
+      <nav
+        aria-label="เมนูนำทางมือถือ"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 grid h-16 grid-cols-5 items-center border-t border-[#eae0e4]/90 bg-white/92 pb-safe shadow-[0_-8px_24px_-12px_rgba(47,28,36,0.16)] backdrop-blur-xl lg:hidden dark:border-[#2e2228] dark:bg-[#1a1317]/92 dark:shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)]"
+      >
+        <button
+          type="button"
+          aria-current={activeTab === 'dashboard' ? 'page' : undefined}
+          onClick={() => setActiveTab('dashboard')}
+          className={`relative flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] transition-colors active:scale-95 ${
+            activeTab === 'dashboard'
+              ? 'font-semibold text-[#8e3b5b] dark:text-[#f6b8cd]'
+              : 'font-medium text-[#755a65] dark:text-[#b89aa6]'
+          }`}
+        >
+          {activeTab === 'dashboard' && (
+            <span className="absolute top-0 h-[3px] w-7 rounded-b-full bg-[#8e3b5b] dark:bg-[#f2acc4]" />
+          )}
+          <LayoutDashboard className="h-5 w-5" />
+          <span className="whitespace-nowrap">หน้าหลัก</span>
+        </button>
+
+        <button
+          type="button"
+          aria-current={activeTab === 'entry' ? 'page' : undefined}
+          onClick={() => setActiveTab('entry')}
+          className={`relative flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] transition-colors active:scale-95 ${
+            activeTab === 'entry'
+              ? 'font-semibold text-[#8e3b5b] dark:text-[#f6b8cd]'
+              : 'font-medium text-[#755a65] dark:text-[#b89aa6]'
+          }`}
+        >
+          {activeTab === 'entry' && (
+            <span className="absolute top-0 h-[3px] w-7 rounded-b-full bg-[#8e3b5b] dark:bg-[#f2acc4]" />
+          )}
+          <List className="h-5 w-5" />
+          <span className="whitespace-nowrap">รายการ</span>
+        </button>
+
+        <div className="flex items-center justify-center">
+          <button
+            type="button"
+            disabled={periodClosed}
+            onClick={() => openNewTx(activeTab === 'bank' ? 'bank_income' : 'cash_income')}
+            aria-label="บันทึกรายการด่วน"
+            className="-mt-4 flex h-[52px] w-[52px] items-center justify-center rounded-2xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-lg shadow-[#8e3b5b]/30 ring-4 ring-[#faf7f8] transition-transform active:scale-95 disabled:opacity-50 dark:from-[#b4587a] dark:to-[#8e3b5b] dark:ring-[#140f12]"
+          >
+            <Plus className="h-6 w-6" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          aria-current={isFormTabActive ? 'page' : undefined}
+          onClick={() => setMobileFormsOpen(true)}
+          className={`relative flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] transition-colors active:scale-95 ${
+            isFormTabActive
+              ? 'font-semibold text-[#8e3b5b] dark:text-[#f6b8cd]'
+              : 'font-medium text-[#755a65] dark:text-[#b89aa6]'
+          }`}
+        >
+          {isFormTabActive && (
+            <span className="absolute top-0 h-[3px] w-7 rounded-b-full bg-[#8e3b5b] dark:bg-[#f2acc4]" />
+          )}
+          <FileText className="h-5 w-5" />
+          <span className="whitespace-nowrap">แบบฟอร์ม</span>
+        </button>
+
+        <button
+          type="button"
+          aria-current={activeTab === 'backup' || activeTab === 'settings' ? 'page' : undefined}
+          onClick={() => setMobileMoreOpen(true)}
+          className={`relative flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] transition-colors active:scale-95 ${
+            activeTab === 'backup' || activeTab === 'settings'
+              ? 'font-semibold text-[#8e3b5b] dark:text-[#f6b8cd]'
+              : 'font-medium text-[#755a65] dark:text-[#b89aa6]'
+          }`}
+        >
+          {(activeTab === 'backup' || activeTab === 'settings') && (
+            <span className="absolute top-0 h-[3px] w-7 rounded-b-full bg-[#8e3b5b] dark:bg-[#f2acc4]" />
+          )}
+          <Menu className="h-5 w-5" />
+          <span className="whitespace-nowrap">เพิ่มเติม</span>
+        </button>
+      </nav>
+
+      {/* Mobile Forms Action Sheet */}
+      {mobileFormsOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-[2px] lg:hidden animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileFormsOpen(false);
+          }}
+        >
+          <div className="animate-sheet-up w-full rounded-t-3xl bg-white p-5 pb-safe dark:bg-[#20181c]">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#7d2e4c] dark:text-[#f6b8cd]">
+                เลือกแบบฟอร์มราชการ
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMobileFormsOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-[#6f5761]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {(
+                [
+                  { id: 'cash' as TabId, title: 'แบบที่ 1 เงินสด', desc: 'บัญชีรายรับ-รายจ่ายเงินสด (A4 แนวนอน)', icon: Wallet },
+                  { id: 'bank' as TabId, title: 'แบบที่ 2 เงินฝากธนาคาร', desc: 'บัญชีแยกตามธนาคาร (A4 แนวนอน)', icon: Building2 },
+                  { id: 'report' as TabId, title: 'แบบที่ 3 รายงานเงินคงเหลือ', desc: 'สรุปเงินคงเหลือทั้งสิ้น (A4 แนวตั้ง)', icon: FileText },
+                ]
+              ).map((f) => {
+                const Icon = f.icon;
+                const active = activeTab === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(f.id);
+                      setMobileFormsOpen(false);
+                    }}
+                    className={`flex min-h-[58px] w-full items-center gap-3 rounded-2xl border px-4 text-left ${
+                      active
+                        ? 'border-[#8e3b5b] bg-[#fcf3f6] dark:border-[#b4587a] dark:bg-[#312028]'
+                        : 'border-[#ece3e7] bg-white dark:border-[#36272e] dark:bg-[#261c21]'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5 shrink-0 text-[#8e3b5b] dark:text-[#f3a8c1]" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#2f1c24] dark:text-white">{f.title}</div>
+                      <div className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">{f.desc}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile More / Temple & Period Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-[2px] lg:hidden animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileMoreOpen(false);
+          }}
+        >
+          <div className="animate-sheet-up max-h-[85vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 pb-safe dark:bg-[#20181c]">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#7d2e4c] dark:text-[#f6b8cd]">
+                จัดการงวดและเมนูเพิ่มเติม
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-[#6f5761]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Temple selector */}
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#6f5761] dark:text-[#cbb3bd]">
+                  เลือกวัด
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={temple.id}
+                    onChange={(e) => setStore((prev) => ({ ...prev, activeTempleId: e.target.value }))}
+                    className="min-h-[44px] flex-1 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3 text-sm font-semibold dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                  >
+                    {store.temples.map((tm) => (
+                      <option key={tm.id} value={tm.id}>
+                        {tm.settings.templeName}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setTempleOpen(true);
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                    เพิ่มวัด
+                  </button>
+                </div>
+              </div>
+
+              {/* Month / Year selector */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#6f5761] dark:text-[#cbb3bd]">งวดบัญชี</span>
+                  <span className={periodClosed ? 'font-semibold text-amber-700' : 'font-semibold text-emerald-700'}>
+                    {periodClosed ? 'ปิดงวดแล้ว' : 'เปิดงวดอยู่'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => switchPeriod(prevMeta.month, prevMeta.year)}
+                    className="flex h-[44px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[#e0d4d9] bg-[#faf6f8] dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                  <select
+                    value={temple.settings.month}
+                    onChange={(e) => switchPeriod(e.target.value, temple.settings.year)}
+                    className="min-h-[44px] flex-1 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-2.5 text-sm font-semibold dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                  >
+                    {THAI_MONTHS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={temple.settings.year}
+                    onChange={(e) => switchPeriod(temple.settings.month, e.target.value)}
+                    className="min-h-[44px] w-20 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-2 text-sm font-semibold tabular-nums dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                  >
+                    {years.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => switchPeriod(nextMeta.month, nextMeta.year)}
+                    className="flex h-[44px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-[#e0d4d9] bg-[#faf6f8] dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Period actions */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleCloseAndCarryForward();
+                  }}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/35 dark:text-amber-200"
+                >
+                  <Calendar className="h-4 w-4" />
+                  ปิดงวดและยกยอด
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleToggleLock();
+                  }}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3 text-xs font-semibold dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                >
+                  {periodClosed ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                  {periodClosed ? 'ปลดล็อกงวด' : 'ล็อกงวด'}
+                </button>
+              </div>
+
+              {/* Secondary tabs */}
+              <div className="space-y-2 border-t border-[#efe7ea] pt-3 dark:border-[#34262d]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('backup');
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-[#ece3e7] bg-white px-4 text-sm font-semibold dark:border-[#36272e] dark:bg-[#261c21]"
+                >
+                  <Database className="h-4 w-4 text-[#8e3b5b] dark:text-[#f3a8c1]" />
+                  สำรองข้อมูลและส่งออก CSV / JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('settings');
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-[#ece3e7] bg-white px-4 text-sm font-semibold dark:border-[#36272e] dark:bg-[#261c21]"
+                >
+                  <Settings className="h-4 w-4 text-[#8e3b5b] dark:text-[#f3a8c1]" />
+                  ตั้งค่าข้อมูลวัด ธนาคาร & รายการด่วน
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setDeveloperOpen(true);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-[#ece3e7] bg-white px-4 text-sm font-semibold dark:border-[#36272e] dark:bg-[#261c21]"
+                >
+                  <Code2 className="h-4 w-4 text-[#8e3b5b] dark:text-[#f3a8c1]" />
+                  <span className="truncate">
+                    {developerInfo.name.trim()
+                      ? `ข้อมูลผู้พัฒนา (${developerInfo.name.trim()})`
+                      : 'ข้อมูลผู้พัฒนา'}
+                  </span>
+                </button>
+                <PWAInstallButton variant="menu" showGuideFallback />
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('admin');
+                      setMobileMoreOpen(false);
+                    }}
+                    className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-[#ece3e7] bg-white px-4 text-sm font-semibold dark:border-[#36272e] dark:bg-[#261c21]"
+                  >
+                    <span className="flex items-center gap-3">
+                      <ShieldCheck className="h-4 w-4 text-[#8e3b5b] dark:text-[#f3a8c1]" />
+                      จัดการคำขอใช้งาน (Admin)
+                    </span>
+                    {pendingRegCount > 0 && (
+                      <span className="text-xs font-bold tabular-nums text-amber-700 dark:text-amber-300">
+                        ({pendingRegCount})
+                      </span>
+                    )}
+                  </button>
+                )}
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void handleSignOut();
+                    }}
+                    className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 text-sm font-semibold text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span className="truncate">ออกจากระบบ ({user.email})</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void handleGoogleSignIn();
+                    }}
+                    className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-[#e6ced7] bg-[#fcf3f6] px-4 text-sm font-semibold text-[#7d2e4c] dark:border-[#4c303c] dark:bg-[#2d1e25] dark:text-[#f6b8cd]"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    <span>เข้าสู่ระบบ / ซิงก์ออนไลน์</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modals */}
+      <TransactionModal
+        open={txOpen}
+        temple={temple}
+        initialCategory={txCategory}
+        initialBankId={txBankId}
+        editingTx={txEditing}
+        initialTx={txInitialData}
+        onClose={() => {
+          setTxOpen(false);
+          setTxEditing(null);
+        }}
+        onSubmit={handleSubmitTx}
+      />
+
+      <BankModal
+        open={bankOpen}
+        editingBank={editingBank}
+        defaultAccountName={temple.settings.templeName}
+        onClose={() => {
+          setBankOpen(false);
+          setEditingBank(null);
+        }}
+        onSave={handleSaveBank}
+      />
+
+      <TempleModal
+        open={templeOpen}
+        onClose={() => setTempleOpen(false)}
+        onSave={(name, address) => {
+          const newId = `temple-${Date.now()}`;
+          const newTemple = createTempleData(newId, name, address);
+          setStore((prev) => ({
+            ...prev,
+            activeTempleId: newId,
+            temples: [...prev.temples, newTemple],
+          }));
+          setTempleOpen(false);
+          showToast(`เพิ่ม ${name} เรียบร้อยแล้ว`);
+        }}
+      />
+
+      <YearModal
+        open={yearOpen}
+        defaultYear={String(Number(years[years.length - 1] || 2570) + 1)}
+        onClose={() => setYearOpen(false)}
+        onSave={(yr) => {
+          updateActiveTemple((p) => ({
+            ...p,
+            years: Array.from(new Set([...(p.years || []), yr])),
+            settings: { ...p.settings, year: yr },
+          }));
+          setYearOpen(false);
+          showToast(`เพิ่มปี พ.ศ. ${yr} เรียบร้อยแล้ว`);
+        }}
+      />
+
+      <ConfirmModal confirm={confirmState} onClose={() => setConfirmState(null)} />
+      <OfflineIndicator />
+
+      <DeveloperModal
+        open={developerOpen}
+        developer={developerInfo}
+        onClose={() => setDeveloperOpen(false)}
+        onEdit={() => {
+          setDeveloperOpen(false);
+          setActiveTab('settings');
+          window.setTimeout(() => {
+            document.getElementById('dev-name')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            document.getElementById('dev-name')?.focus();
+          }, 100);
+        }}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="no-print animate-sheet-up fixed bottom-20 left-4 right-4 z-[70] mx-auto flex max-w-sm items-center gap-2 rounded-xl bg-[#2f1c24] px-4 py-3 text-sm font-medium text-white shadow-lg lg:bottom-6 lg:left-auto lg:right-6 dark:bg-[#f6dbe4] dark:text-[#2f1c24]"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 dark:text-emerald-700" />
+          <span className="leading-snug">{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}

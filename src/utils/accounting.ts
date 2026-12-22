@@ -1,0 +1,576 @@
+import type {
+  AccountingStore,
+  BankAccount,
+  FlattenedTransaction,
+  LedgerSummary,
+  PeriodRecord,
+  QuickPreset,
+  TempleData,
+  TransactionItem,
+} from '../types/accounting';
+
+export const STORAGE_KEY = 'temple_accounting_sattabongkot_v1';
+export const THEME_KEY = 'temple_accounting_dark_mode_v1';
+
+export const THAI_MONTHS = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+] as const;
+
+export const THAI_MONTH_ABBR: Record<string, string> = {
+  มกราคม: 'ม.ค.',
+  กุมภาพันธ์: 'ก.พ.',
+  มีนาคม: 'มี.ค.',
+  เมษายน: 'เม.ย.',
+  พฤษภาคม: 'พ.ค.',
+  มิถุนายน: 'มิ.ย.',
+  กรกฎาคม: 'ก.ค.',
+  สิงหาคม: 'ส.ค.',
+  กันยายน: 'ก.ย.',
+  ตุลาคม: 'ต.ค.',
+  พฤศจิกายน: 'พ.ย.',
+  ธันวาคม: 'ธ.ค.',
+};
+
+export const THAI_MONTH_INDEX: Record<string, number> = Object.fromEntries(
+  THAI_MONTHS.map((m, i) => [m, i])
+);
+
+export const THAI_BANKS = [
+  'กรุงไทย',
+  'ออมสิน',
+  'ธ.ก.ส.',
+  'กสิกรไทย',
+  'ไทยพาณิชย์',
+  'กรุงเทพ',
+  'กรุงศรีอยุธยา',
+  'ทหารไทยธนชาต',
+  'ยูโอบี',
+  'ซีไอเอ็มบี ไทย',
+  'อาคารสงเคราะห์',
+  'อิสลามแห่งประเทศไทย',
+] as const;
+
+export const DEFAULT_PRESETS: QuickPreset[] = [
+  { id: 'pre-1', label: 'รับบริจาคตู้บุญ', category: 'cash_income' },
+  { id: 'pre-2', label: 'รับปัจจัยทำบุญ', category: 'cash_income' },
+  { id: 'pre-3', label: 'ค่าไฟฟ้า', category: 'cash_expense' },
+  { id: 'pre-4', label: 'ค่าน้ำประปา', category: 'cash_expense' },
+  { id: 'pre-5', label: 'ค่าภัตตาหาร', category: 'cash_expense' },
+  { id: 'pre-6', label: 'ค่าบำรุงเสนาสนะ', category: 'cash_expense' },
+  { id: 'pre-7', label: 'รับเงินโอนบริจาค', category: 'bank_income' },
+  { id: 'pre-8', label: 'ดอกเบี้ยเงินฝาก', category: 'bank_income' },
+  { id: 'pre-9', label: 'นำเงินสดฝากเข้าบัญชี', category: 'deposit_to_bank' },
+  { id: 'pre-10', label: 'ถอนเงินใช้จ่ายวัด', category: 'withdraw_from_bank' },
+];
+
+export function getPeriodKey(monthName: string, buddhistYear: string | number): string {
+  const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+  const ceYear = (parseInt(String(buddhistYear), 10) || 2569) - 543;
+  return `${String(ceYear).padStart(4, '0')}-${String(idx + 1).padStart(2, '0')}`;
+}
+
+export function getNextPeriodMeta(monthName: string, buddhistYear: string | number) {
+  const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+  let yr = parseInt(String(buddhistYear), 10) || 2569;
+  let nextIdx = idx + 1;
+  if (nextIdx > 11) {
+    nextIdx = 0;
+    yr += 1;
+  }
+  const nextMonth = THAI_MONTHS[nextIdx];
+  const nextYear = String(yr);
+  return { month: nextMonth, year: nextYear, key: getPeriodKey(nextMonth, nextYear) };
+}
+
+export function getPrevPeriodMeta(monthName: string, buddhistYear: string | number) {
+  const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+  let yr = parseInt(String(buddhistYear), 10) || 2569;
+  let prevIdx = idx - 1;
+  if (prevIdx < 0) {
+    prevIdx = 11;
+    yr -= 1;
+  }
+  const prevMonth = THAI_MONTHS[prevIdx];
+  const prevYear = String(yr);
+  return { month: prevMonth, year: prevYear, key: getPeriodKey(prevMonth, prevYear) };
+}
+
+export function createPeriodRecord(
+  monthName: string,
+  buddhistYear: string | number,
+  openingCash = 0,
+  bankOpenings: Array<string | { id: string; opening: number }> = [],
+  cashItems: TransactionItem[] = [],
+  bankItemsMap: Record<string, TransactionItem[]> = {},
+  closed = false
+): PeriodRecord {
+  const openingBanks: Record<string, number> = {};
+  const bankItems: Record<string, TransactionItem[]> = {};
+  bankOpenings.forEach((entry) => {
+    const bankId = typeof entry === 'string' ? entry : entry.id;
+    const openingVal = typeof entry === 'string' ? 0 : Number(entry.opening || 0);
+    if (bankId) {
+      openingBanks[bankId] = openingVal;
+      bankItems[bankId] = Array.isArray(bankItemsMap[bankId]) ? bankItemsMap[bankId] : [];
+    }
+  });
+  return {
+    key: getPeriodKey(monthName, buddhistYear),
+    month: monthName,
+    year: String(buddhistYear),
+    openingCash: Number(openingCash || 0),
+    openingBanks,
+    cashItems: Array.isArray(cashItems) ? cashItems : [],
+    bankItems,
+    closed: Boolean(closed),
+    closedAt: closed ? new Date().toLocaleString('th-TH') : '',
+  };
+}
+
+export function createTempleData(
+  id: string,
+  templeName: string,
+  templeAddress = 'ตำบลจารพัต อำเภอศีขรภูมิ จังหวัดสุรินทร์'
+): TempleData {
+  const defaultYear = '2569';
+  const defaultMonth = 'ธันวาคม';
+  const defaultPeriodKey = getPeriodKey(defaultMonth, defaultYear);
+
+  const defaultBanks: BankAccount[] = [
+    {
+      id: `${id}-bank-1`,
+      name: 'กรุงไทย',
+      accountName: templeName,
+      branch: 'ศีขรภูมิ',
+      accountNo: '000-0-00000-0',
+      carryForward: 500,
+      items: [
+        {
+          id: `${id}-b1-1`,
+          type: 'income',
+          day: 11,
+          month: defaultMonth,
+          year: defaultYear,
+          desc: 'นำเงินสดฝากธนาคาร',
+          receipt: '',
+          amount: 5000,
+        },
+        {
+          id: `${id}-b1-2`,
+          type: 'income',
+          day: 15,
+          month: defaultMonth,
+          year: defaultYear,
+          desc: 'รับเงินโอนบริจาค',
+          receipt: '',
+          amount: 10000,
+        },
+      ],
+    },
+    {
+      id: `${id}-bank-2`,
+      name: 'ออมสิน',
+      accountName: templeName,
+      branch: 'แยกวัดหนองบัว',
+      accountNo: '200887060888',
+      carryForward: 0,
+      items: [],
+    },
+  ];
+
+  const baseTemple: TempleData = {
+    id,
+    settings: {
+      templeName,
+      templeAddress,
+      month: defaultMonth,
+      year: defaultYear,
+      preparerName: '(นาย............................................)',
+      preparerRole: 'ไวยาวัจกร / ผู้ที่ได้รับมอบหมาย',
+      abbotName: '(พระครูอนุวัฒน์ปัญญาภรณ์)',
+      abbotRole: `เจ้าอาวาส${templeName}`,
+    },
+    cash: { carryForward: 0, items: [] },
+    banks: defaultBanks,
+    selectedBankId: `${id}-bank-1`,
+    years: ['2567', '2568', '2569', '2570'],
+    backups: [],
+    periods: {},
+    presets: [...DEFAULT_PRESETS],
+  };
+
+  baseTemple.periods[defaultPeriodKey] = createPeriodRecord(
+    defaultMonth,
+    defaultYear,
+    0,
+    defaultBanks.map((b) => ({ id: b.id, opening: Number(b.carryForward || 0) })),
+    [],
+    Object.fromEntries(defaultBanks.map((b) => [b.id, [...b.items]])),
+    false
+  );
+
+  return baseTemple;
+}
+
+export function normalizeTemplePeriods(temple: TempleData): TempleData {
+  const t: TempleData = {
+    ...temple,
+    settings: { ...temple.settings },
+    cash: {
+      carryForward: Number(temple.cash?.carryForward || 0),
+      items: Array.isArray(temple.cash?.items) ? [...temple.cash.items] : [],
+    },
+    banks: Array.isArray(temple.banks)
+      ? temple.banks.map((b) => ({ ...b, items: Array.isArray(b.items) ? [...b.items] : [] }))
+      : [],
+    periods: temple.periods && typeof temple.periods === 'object' ? { ...temple.periods } : {},
+    backups: Array.isArray(temple.backups) ? [...temple.backups] : [],
+    years: Array.isArray(temple.years) && temple.years.length > 0 ? [...temple.years] : ['2567', '2568', '2569', '2570'],
+    presets: Array.isArray(temple.presets) && temple.presets.length > 0 ? [...temple.presets] : [...DEFAULT_PRESETS],
+  };
+
+  const activeKey = getPeriodKey(t.settings.month, t.settings.year);
+  if (!t.periods[activeKey]) {
+    const bankOpenings = t.banks.map((b) => ({ id: b.id, opening: Number(b.carryForward || 0) }));
+    const bankItemsMap = Object.fromEntries(t.banks.map((b) => [b.id, [...b.items]]));
+    t.periods[activeKey] = createPeriodRecord(
+      t.settings.month,
+      t.settings.year,
+      t.cash.carryForward,
+      bankOpenings,
+      t.cash.items,
+      bankItemsMap,
+      false
+    );
+  }
+
+  const activePeriod = t.periods[activeKey];
+  t.cash = {
+    carryForward: Number(activePeriod.openingCash ?? t.cash.carryForward ?? 0),
+    items: Array.isArray(activePeriod.cashItems) ? [...activePeriod.cashItems] : [],
+  };
+  t.banks = t.banks.map((b) => {
+    const opening =
+      activePeriod.openingBanks && Object.prototype.hasOwnProperty.call(activePeriod.openingBanks, b.id)
+        ? Number(activePeriod.openingBanks[b.id] || 0)
+        : Number(b.carryForward || 0);
+    const items =
+      activePeriod.bankItems && Array.isArray(activePeriod.bankItems[b.id])
+        ? [...activePeriod.bankItems[b.id]]
+        : [];
+    return { ...b, carryForward: opening, items };
+  });
+
+  if (!t.banks.some((b) => b.id === t.selectedBankId) && t.banks[0]) {
+    t.selectedBankId = t.banks[0].id;
+  }
+
+  return t;
+}
+
+export const DEFAULT_DEVELOPER_INFO = {
+  name: 'พระบุญทัน ธมฺมธาตา',
+  organization: '',
+  contact: 'โทร. 0953282362',
+  version: '1.0',
+  note: '',
+};
+
+export function getDefaultStore(): AccountingStore {
+  const first = createTempleData('temple-1', 'วัดพันษี');
+  return { activeTempleId: first.id, temples: [first], developer: { ...DEFAULT_DEVELOPER_INFO } };
+}
+
+export function loadStore(): AccountingStore {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return getDefaultStore();
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.temples) && parsed.temples.length > 0) {
+      const normalized = parsed.temples.map((t: TempleData) => normalizeTemplePeriods(t));
+      const activeId = normalized.some((t: TempleData) => t.id === parsed.activeTempleId)
+        ? parsed.activeTempleId
+        : normalized[0].id;
+      const devRaw = parsed.developer && typeof parsed.developer === 'object' ? parsed.developer : {};
+      return {
+        activeTempleId: activeId,
+        temples: normalized,
+        developer: {
+          name: typeof devRaw.name === 'string' && devRaw.name.trim() ? devRaw.name : DEFAULT_DEVELOPER_INFO.name,
+          organization: typeof devRaw.organization === 'string' ? devRaw.organization : '',
+          contact:
+            typeof devRaw.contact === 'string' && devRaw.contact.trim()
+              ? devRaw.contact
+              : DEFAULT_DEVELOPER_INFO.contact,
+          version:
+            typeof devRaw.version === 'string' && devRaw.version.trim()
+              ? devRaw.version
+              : DEFAULT_DEVELOPER_INFO.version,
+          note: typeof devRaw.note === 'string' ? devRaw.note : '',
+        },
+      };
+    }
+    return getDefaultStore();
+  } catch {
+    return getDefaultStore();
+  }
+}
+
+export function saveStore(store: AccountingStore): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota errors silently
+  }
+}
+
+export function formatMoney(num: number): string {
+  return Number(num || 0).toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function formatAccountingMoney(num: number): string {
+  const val = Number(num || 0);
+  if (val === 0) return '-';
+  if (val < 0) return `(${formatMoney(Math.abs(val))})`;
+  return formatMoney(val);
+}
+
+export function getDaysInThaiMonth(monthName: string, buddhistYear: string | number): number {
+  const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+  const ceYear = (parseInt(String(buddhistYear), 10) || 2569) - 543;
+  return new Date(ceYear, idx + 1, 0).getDate();
+}
+
+export function thaiBahtText(amount: number): string {
+  let num = Number(amount || 0);
+  if (Number.isNaN(num)) return 'ศูนย์บาทถ้วน';
+  const isNeg = num < 0;
+  num = Math.abs(num);
+  const txtNum = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+  const txtDigit = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน', 'ล้าน'];
+
+  const convertInt = (str: string) => {
+    let res = '';
+    for (let i = 0; i < str.length; i += 1) {
+      const n = parseInt(str[i], 10);
+      const pos = str.length - i - 1;
+      const dPos = pos % 6;
+      if (n !== 0) {
+        if (dPos === 1 && n === 1) res += 'สิบ';
+        else if (dPos === 1 && n === 2) res += 'ยี่สิบ';
+        else if (dPos === 0 && n === 1 && str.length > 1 && str[i - 1] !== '0') res += 'เอ็ด';
+        else res += txtNum[n] + txtDigit[dPos];
+      }
+      if (pos > 0 && dPos === 0) res += 'ล้าน';
+    }
+    return res;
+  };
+
+  const [intPart, decPart] = num.toFixed(2).split('.');
+  let out = isNeg ? 'ลบ' : '';
+  if (parseInt(intPart, 10) === 0 && parseInt(decPart, 10) === 0) return 'ศูนย์บาทถ้วน';
+  if (parseInt(intPart, 10) > 0) out += `${convertInt(intPart)}บาท`;
+  out += parseInt(decPart, 10) === 0 ? 'ถ้วน' : `${convertInt(decPart)}สตางค์`;
+  return out;
+}
+
+export function calculateLedger(carryForward: number, items: TransactionItem[]): LedgerSummary {
+  const carry = Number(carryForward || 0);
+  let incomeOnly = 0;
+  let totalExpense = 0;
+  (items || []).forEach((it) => {
+    const amt = Number(it.amount || 0);
+    if (it.type === 'income') incomeOnly += amt;
+    else totalExpense += amt;
+  });
+  const totalIncome = carry + incomeOnly;
+  return {
+    carryForward: carry,
+    totalIncome,
+    incomeOnly,
+    totalExpense,
+    balance: totalIncome - totalExpense,
+  };
+}
+
+export function flattenTransactions(temple: TempleData): FlattenedTransaction[] {
+  const allTx: FlattenedTransaction[] = [];
+  (temple.cash.items || []).forEach((it) =>
+    allTx.push({ ...it, source: 'cash', sourceLabel: 'เงินสด', bankId: '' })
+  );
+  (temple.banks || []).forEach((b) =>
+    (b.items || []).forEach((it) =>
+      allTx.push({ ...it, source: 'bank', sourceLabel: `ธ.${b.name}`, bankId: b.id })
+    )
+  );
+  allTx.sort(
+    (a, b) =>
+      Number(b.year || temple.settings.year) - Number(a.year || temple.settings.year) ||
+      (THAI_MONTH_INDEX[b.month] ?? 0) - (THAI_MONTH_INDEX[a.month] ?? 0) ||
+      Number(b.day) - Number(a.day)
+  );
+  return allTx;
+}
+
+export async function computeSnapshotHash(payloadText: string): Promise<string> {
+  try {
+    if (window.crypto && window.crypto.subtle) {
+      const bytes = new TextEncoder().encode(payloadText);
+      const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback hash below
+  }
+  let h = 0;
+  for (let i = 0; i < payloadText.length; i += 1) {
+    h = (h * 31 + payloadText.charCodeAt(i)) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(url);
+}
+
+function escapeCsvCell(val: string | number): string {
+  const s = String(val ?? '');
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function exportTransactionsCsv(
+  temple: TempleData,
+  transactions: FlattenedTransaction[],
+  label = 'ทั้งหมด'
+): void {
+  const header = ['วันที่', 'เดือน', 'พ.ศ.', 'บัญชี', 'ประเภท', 'รายละเอียด', 'ใบเสร็จเลขที่', 'จำนวนเงิน (บาท)'];
+  const rows = transactions.map((tx) => [
+    tx.day,
+    tx.month || temple.settings.month,
+    tx.year || temple.settings.year,
+    tx.sourceLabel,
+    tx.type === 'income' ? 'รายรับ' : 'รายจ่าย',
+    tx.desc,
+    tx.receipt || '',
+    tx.type === 'income' ? Number(tx.amount).toFixed(2) : (-Number(tx.amount)).toFixed(2),
+  ]);
+  const csv = '\uFEFF' + [header, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+  downloadTextFile(
+    `${temple.settings.templeName}-${label}-${temple.settings.month}-${temple.settings.year}.csv`,
+    csv,
+    'text/csv;charset=utf-8;'
+  );
+}
+
+export interface LedgerRow {
+  isCarry: boolean;
+  day: number;
+  month: string;
+  year: string;
+  income: TransactionItem | null;
+  expense: TransactionItem | null;
+  balance: number;
+}
+
+export function buildLedgerRows(
+  carryForward: number,
+  items: TransactionItem[],
+  defaultMonth: string,
+  defaultYear: string
+): LedgerRow[] {
+  const sorted = [...(items || [])].sort((a, b) => Number(a.day) - Number(b.day));
+  let running = Number(carryForward || 0);
+  const grouped = new Map<
+    string,
+    { year: string; month: string; day: number; incomes: TransactionItem[]; expenses: TransactionItem[] }
+  >();
+
+  sorted.forEach((it) => {
+    const y = it.year || defaultYear;
+    const m = it.month || defaultMonth;
+    const d = Number(it.day) || 1;
+    const key = `${y}__${m}__${d}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, { year: y, month: m, day: d, incomes: [], expenses: [] });
+    }
+    const bucket = grouped.get(key)!;
+    if (it.type === 'income') bucket.incomes.push(it);
+    else bucket.expenses.push(it);
+  });
+
+  const rows: LedgerRow[] = [
+    {
+      isCarry: true,
+      day: 1,
+      month: defaultMonth,
+      year: defaultYear,
+      income: {
+        id: 'carry',
+        type: 'income',
+        day: 1,
+        month: defaultMonth,
+        year: defaultYear,
+        desc: 'ยอดคงเหลือยกมาจากเดือนก่อน',
+        receipt: '-',
+        amount: Number(carryForward || 0),
+      },
+      expense: null,
+      balance: running,
+    },
+  ];
+
+  grouped.forEach((b) => {
+    const n = Math.max(b.incomes.length, b.expenses.length);
+    for (let i = 0; i < n; i += 1) {
+      const inc = b.incomes[i] || null;
+      const exp = b.expenses[i] || null;
+      if (inc) running += Number(inc.amount || 0);
+      if (exp) running -= Number(exp.amount || 0);
+      rows.push({ isCarry: false, day: b.day, month: b.month, year: b.year, income: inc, expense: exp, balance: running });
+    }
+  });
+
+  return rows;
+}
+
+export function getLedgerPrintFontSizePt(rows: LedgerRow[]): 12 | 14 {
+  const estimatedLines = rows.reduce((sum, r) => {
+    const incLen = r.income?.desc?.length || 0;
+    const expLen = r.expense?.desc?.length || 0;
+    const maxLen = Math.max(incLen, expLen);
+    const wrapFactor = maxLen > 48 ? Math.ceil(maxLen / 48) : 1;
+    return sum + wrapFactor;
+  }, 0);
+  return estimatedLines > 16 ? 12 : 14;
+}
+
+export function getReportSigFontSizePt(bankCount: number): 14 | 16 {
+  return bankCount > 5 ? 14 : 16;
+}

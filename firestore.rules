@@ -1,0 +1,224 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Security Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'jiad_1983@hotmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isApprovedUser(uid) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/registrations/$(uid)) &&
+        get(/databases/$(database)/documents/registrations/$(uid)).data.status == 'approved';
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 200;
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidAdminMarker(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        isValidEmail(data.email) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRegistration(data, uid) {
+      return data.keys().hasAll([
+          'ownerId',
+          'email',
+          'displayName',
+          'templeName',
+          'templeAddress',
+          'contactName',
+          'contactPhone',
+          'note',
+          'status',
+          'reviewNote',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'email',
+          'displayName',
+          'templeName',
+          'templeAddress',
+          'contactName',
+          'contactPhone',
+          'note',
+          'status',
+          'reviewNote',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == uid &&
+        isValidEmail(data.email) &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.templeName is string && data.templeName.size() >= 2 && data.templeName.size() <= 150 &&
+        data.templeAddress is string && data.templeAddress.size() <= 300 &&
+        data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 120 &&
+        data.contactPhone is string && data.contactPhone.size() <= 40 &&
+        data.note is string && data.note.size() <= 500 &&
+        data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
+        data.reviewNote is string && data.reviewNote.size() <= 500 &&
+        data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, ownerId) {
+      return data.keys().hasAll(['ownerId', 'activeTempleId', 'templeCount', 'storeData', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'activeTempleId', 'templeCount', 'storeData', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == ownerId &&
+        data.activeTempleId is string && data.activeTempleId.size() >= 1 && data.activeTempleId.size() <= 100 &&
+        data.templeCount is number && data.templeCount >= 1 && data.templeCount <= 50 &&
+        data.storeData is map &&
+        data.storeData.keys().hasAll(['activeTempleId', 'temples']) &&
+        data.storeData.keys().hasOnly(['activeTempleId', 'temples', 'developer']) &&
+        data.storeData.activeTempleId is string && data.storeData.activeTempleId.size() >= 1 && data.storeData.activeTempleId.size() <= 100 &&
+        data.storeData.temples is list && data.storeData.temples.size() >= 1 && data.storeData.temples.size() <= 50 &&
+        data.storeData.temples[0] is map &&
+        data.templeCount == data.storeData.temples.size() &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------- /admins/{uid} ----------
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(uid) &&
+        isValidAdminMarker(incoming(), uid) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---------- /registrations/{uid} ----------
+    match /registrations/{uid} {
+      // PII isolated strictly to verified owner or admin
+      allow get: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidRegistration(incoming(), uid) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'pending' &&
+        incoming().reviewNote == '' &&
+        incoming().reviewedBy == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidRegistration(incoming(), uid) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin review actions (approve / reject / suspend / reactivate)
+          (
+            isAdmin() &&
+            incoming().reviewedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedBy', 'updatedAt'])
+          ) ||
+          // Tier 2: Applicant edits details while pending or resubmits after rejection
+          (
+            isOwner(uid) &&
+            existing().status in ['pending', 'rejected'] &&
+            incoming().status == 'pending' &&
+            incoming().reviewNote == existing().reviewNote &&
+            incoming().reviewedBy == existing().reviewedBy &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'templeName',
+              'templeAddress',
+              'contactName',
+              'contactPhone',
+              'note',
+              'status',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---------- /templeWorkspaces/{ownerId} ----------
+    match /templeWorkspaces/{ownerId} {
+      // Master Gate: Admin OR owner whose registration status is currently 'approved'
+      allow get: if isVerified() && isValidId(ownerId) && (isAdmin() || (isOwner(ownerId) && isApprovedUser(ownerId)));
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(ownerId) &&
+        isValidWorkspace(incoming(), ownerId) &&
+        incoming().ownerId == ownerId &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isOwner(ownerId) && isApprovedUser(ownerId)));
+
+      allow update: if isVerified() &&
+        isValidId(ownerId) &&
+        isValidWorkspace(incoming(), ownerId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeTempleId',
+          'templeCount',
+          'storeData',
+          'updatedAt'
+        ]) &&
+        (isAdmin() || (isOwner(ownerId) && isApprovedUser(ownerId)));
+
+      allow delete: if isAdmin() && isValidId(ownerId);
+    }
+  }
+}

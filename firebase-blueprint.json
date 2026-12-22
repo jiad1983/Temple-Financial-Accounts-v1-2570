@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Grants platform administrator role to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the administrator.",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "TempleRegistration": {
+      "title": "TempleRegistration",
+      "description": "Temple account application and approval record managed by admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the applicant.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the applicant (PII).",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Google account display name.",
+          "maxLength": 120
+        },
+        "templeName": {
+          "type": "string",
+          "description": "Official Thai name of the temple.",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "templeAddress": {
+          "type": "string",
+          "description": "Full temple address.",
+          "maxLength": 300
+        },
+        "contactName": {
+          "type": "string",
+          "description": "Contact person or temple treasurer name.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "contactPhone": {
+          "type": "string",
+          "description": "Contact phone number (PII).",
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note from applicant to admin.",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "suspended"],
+          "description": "Approval workflow status controlled by admin."
+        },
+        "reviewNote": {
+          "type": "string",
+          "description": "Optional remark written by the reviewing admin.",
+          "maxLength": 500
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "UID of admin who last reviewed this registration.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when application was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when application was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "displayName",
+        "templeName",
+        "templeAddress",
+        "contactName",
+        "contactPhone",
+        "note",
+        "status",
+        "reviewNote",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TempleWorkspace": {
+      "title": "TempleWorkspace",
+      "description": "Cloud-synced accounting store snapshot isolated per approved temple owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this workspace.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activeTempleId": {
+          "type": "string",
+          "description": "Currently selected temple ID inside the workspace.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "templeCount": {
+          "type": "number",
+          "description": "Count of temples in this workspace (1-50)."
+        },
+        "storeData": {
+          "type": "object",
+          "description": "Structured accounting store map (activeTempleId, temples, developer)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was last saved."
+        }
+      },
+      "required": ["ownerId", "activeTempleId", "templeCount", "storeData", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Authorized admin role markers. Read by self or admin; write by admin only."
+    },
+    "/registrations/{uid}": {
+      "schema": { "$ref": "#/entities/TempleRegistration" },
+      "description": "Temple account registration and approval status records (one per Google Auth UID)."
+    },
+    "/templeWorkspaces/{ownerId}": {
+      "schema": { "$ref": "#/entities/TempleWorkspace" },
+      "description": "Isolated accounting data synced for approved temples (or admin)."
+    }
+  }
+}

@@ -1,0 +1,2470 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ระบบบัญชีรายรับ-รายจ่ายวัด</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@300;400;500;600;700;800&family=Prompt:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg-grad: linear-gradient(135deg, #FFF9FA 0%, #F9EBF0 52%, #F2DCE4 100%);
+      --surface: #FFFDFD;
+      --surface-alt: #FDF5F7;
+      --text: #3A222B;
+      --muted: rgba(136, 19, 55, 0.72);
+      --border: rgba(136, 19, 55, 0.14);
+      --primary: #A64B6C;
+      --primary-dark: #7D2E4C;
+      --accent: #D4839F;
+      --shadow: 0 10px 25px -5px rgba(125, 46, 76, 0.1);
+      --ui-font: "Noto Sans Thai", "Prompt", system-ui, -apple-system, sans-serif;
+      --official-font: "TH Sarabun New", "Sarabun", "Noto Sans Thai", serif;
+    }
+
+    html.dark {
+      --bg-grad: linear-gradient(135deg, #191115 0%, #24161D 52%, #140D11 100%);
+      --surface: #1E1419;
+      --surface-alt: #2A1B22;
+      --text: #FFF1F2;
+      --muted: rgba(254, 205, 211, 0.75);
+      --border: rgba(251, 113, 133, 0.25);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--ui-font);
+      background: var(--bg-grad);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* Apply Noto Sans Thai across UI controls and management views while excluding official forms */
+    .app-shell button,
+    .app-shell input,
+    .app-shell select,
+    .app-shell textarea,
+    .app-header,
+    .hero-banner,
+    .stats-grid,
+    .modal-card,
+    .toast,
+    table.data-table,
+    table.data-table th,
+    table.data-table td {
+      font-family: var(--ui-font);
+    }
+
+    .thai-official-font,
+    .thai-official-font *,
+    .sheet-paper,
+    .sheet-paper *,
+    .print-bank-all-container,
+    .print-bank-all-container *,
+    .print-bank-all-sheet,
+    .print-bank-all-sheet * {
+      font-family: var(--official-font) !important;
+    }
+
+    .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      box-shadow: 0 2px 10px rgba(125, 46, 76, 0.06);
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; padding: 12px 16px; width: 100%; }
+
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #E29AB3, #C86D8D 55%, #8E3B5B);
+      color: #FFFDFD;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 14px rgba(142, 59, 91, 0.25);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      background: linear-gradient(90deg, #7D2E4C, #B4587A, #D4839F);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    html.dark .brand-title {
+      background: linear-gradient(90deg, #FECDD3, #FDA4AF, #FBCFE8);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .pill-select, .pill-box {
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--primary-dark);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    html.dark .pill-select, html.dark .pill-box { color: #FECDD3; }
+    .pill-select select, .pill-box select {
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .sync-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 12px;
+      background: #EEF6F2;
+      color: #3B6E5C;
+      border: 1px solid rgba(59, 110, 92, 0.2);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    html.dark .sync-badge {
+      background: rgba(6, 78, 59, 0.35);
+      color: #6EE7B7;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .nav-tabs {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-top: 10px;
+      padding-bottom: 4px;
+    }
+
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover { background: var(--surface-alt); }
+    .nav-btn.active {
+      background: linear-gradient(90deg, #8E3B5B, #B4587A, #D4839F);
+      color: #FFFDFD;
+      border-color: transparent;
+      box-shadow: 0 6px 14px rgba(142, 59, 91, 0.25);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { filter: brightness(0.97); }
+    .btn-primary {
+      background: linear-gradient(90deg, #A64B6C, #D4839F);
+      color: #FFFDFD;
+      border: none;
+      box-shadow: 0 4px 12px rgba(166, 75, 108, 0.25);
+    }
+    .btn-dark { background: #3A222B; color: #FFFDFD; border: none; }
+    .btn-danger { background: #E11D48; color: #FFF; border: none; }
+    .btn-success { background: #047857; color: #FFF; border: none; }
+    .btn-amber { background: #FFFBEB; color: #92400E; border-color: #FDE68A; }
+    .btn-soft-rose { background: #FCE7F3; color: #8E3B5B; border-color: #FBCFE8; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 10px; }
+    .btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 8px; }
+    .period-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      border: 1px solid transparent;
+    }
+    .period-badge.closed {
+      background: #FEF3C7;
+      color: #92400E;
+      border-color: #F59E0B;
+    }
+    .period-badge.open {
+      background: #ECFDF5;
+      color: #065F46;
+      border-color: #34D399;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .hero-banner {
+      background: linear-gradient(90deg, #7D2E4C, #B4587A, #DF95B0);
+      color: #FFFDFD;
+      border-radius: 24px;
+      padding: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      box-shadow: 0 14px 30px rgba(125, 46, 76, 0.2);
+    }
+
+    .hero-cta {
+      background: #FFFDFD;
+      color: #7D2E4C;
+      border: none;
+      border-radius: 16px;
+      padding: 12px 22px;
+      font-size: 15px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 18px;
+    }
+
+    .stat-card {
+      border-radius: 24px;
+      padding: 22px;
+      color: #FFFDFD;
+      box-shadow: 0 12px 24px rgba(58, 34, 43, 0.14);
+    }
+    .stat-cash { background: linear-gradient(135deg, #5B8C7B, #3E6A5C); }
+    .stat-bank { background: linear-gradient(135deg, #D98BA7, #B05E7C); }
+    .stat-total { background: linear-gradient(135deg, #9C4264, #C46B8B 55%, #7D2E4C); }
+    .stat-label { font-size: 12px; font-weight: 700; opacity: 0.92; display: flex; justify-content: space-between; align-items: center; }
+    .stat-val { font-size: 30px; font-weight: 800; margin-top: 8px; font-variant-numeric: tabular-nums; }
+
+    .sheet-paper {
+      background: #FFFFFF;
+      color: #000000;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: var(--shadow);
+    }
+
+    .sheet-landscape {
+      width: 100%;
+      max-width: 297mm;
+      min-height: 210mm;
+      margin: 0 auto;
+      padding: 1cm;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sheet-portrait {
+      width: 100%;
+      max-width: 210mm;
+      min-height: 297mm;
+      margin: 0 auto;
+      padding: 1cm;
+      display: flex;
+      flex-direction: column;
+      font-size: 18px;
+      line-height: 1.6;
+    }
+
+    /* Uniform header block styling across all 3 forms */
+    .sheet-header-block {
+      text-align: center;
+      margin-bottom: 6px;
+      line-height: 1.4;
+    }
+    .sheet-header-block h2,
+    .sheet-header-block .sheet-header-line {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .sheet-header-block .sheet-header-line.is-regular {
+      font-weight: 400;
+    }
+
+    .sheet-badge {
+      display: inline-block;
+      border: 1px solid #000;
+      padding: 2px 12px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    .table-wrap { width: 100%; overflow-x: auto; margin-top: 0; }
+
+    table.official-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      color: #000;
+    }
+    table.official-table th,
+    table.official-table td {
+      border: 1px solid #000;
+      padding: 4px 6px;
+      vertical-align: middle;
+    }
+    table.official-table thead th {
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .text-right { text-align: right; }
+    .text-center { text-align: center; }
+    .tabular { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .font-bold { font-weight: 700; }
+    .double-bottom { border-bottom: 3px double #000 !important; }
+    .summary-row-no-left-bottom td {
+      border-left: none !important;
+      border-bottom: none !important;
+      border-right: none !important;
+    }
+    .summary-row-no-left-bottom td.double-bottom {
+      border-bottom: 3px double #000 !important;
+    }
+    .summary-row-no-left-bottom td.summary-label-cell {
+      border-top: 1px solid #000 !important;
+      border-left: none !important;
+      border-right: none !important;
+      border-bottom: none !important;
+    }
+    .summary-row-no-left-bottom td.summary-amount-cell {
+      border-top: 1px solid #000 !important;
+      border-left: 1px solid #000 !important;
+      border-right: 1px solid #000 !important;
+      border-bottom: 3px double #000 !important;
+    }
+    .summary-row-no-left-bottom td.carry-label-cell {
+      border-top: none !important;
+      border-left: none !important;
+      border-right: none !important;
+      border-bottom: none !important;
+    }
+    .summary-row-no-left-bottom td.carry-amount-cell {
+      border-top: 1px solid #000 !important;
+      border-left: 1px solid #000 !important;
+      border-right: 1px solid #000 !important;
+      border-bottom: 3px double #000 !important;
+    }
+    .summary-row-no-left-bottom td.summary-trailing-cell {
+      border: none !important;
+    }
+    @media print {
+      .summary-row-no-left-bottom td {
+        border-left: none !important;
+        border-bottom: none !important;
+        border-right: none !important;
+      }
+      .summary-row-no-left-bottom td.double-bottom {
+        border-bottom: 3px double #000 !important;
+      }
+      .summary-row-no-left-bottom td.summary-label-cell {
+        border-top: 1px solid #000 !important;
+        border-left: none !important;
+        border-right: none !important;
+        border-bottom: none !important;
+      }
+      .summary-row-no-left-bottom td.summary-amount-cell {
+        border-top: 1px solid #000 !important;
+        border-left: 1px solid #000 !important;
+        border-right: 1px solid #000 !important;
+        border-bottom: 3px double #000 !important;
+      }
+      .summary-row-no-left-bottom td.carry-label-cell {
+        border-top: none !important;
+        border-left: none !important;
+        border-right: none !important;
+        border-bottom: none !important;
+      }
+      .summary-row-no-left-bottom td.carry-amount-cell {
+        border-top: 1px solid #000 !important;
+        border-left: 1px solid #000 !important;
+        border-right: 1px solid #000 !important;
+        border-bottom: 3px double #000 !important;
+      }
+      .summary-row-no-left-bottom td.summary-trailing-cell {
+        border: none !important;
+      }
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    table.data-table th,
+    table.data-table td {
+      border: 1px solid var(--border);
+      padding: 9px 10px;
+    }
+    table.data-table th {
+      background: var(--surface-alt);
+      font-weight: 700;
+    }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; color: var(--muted); }
+    .field input, .field select {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-size: 14px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, 0.52);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-card {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      width: 100%;
+      max-width: 500px;
+      padding: 22px;
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.3);
+      max-height: 92vh;
+      overflow-y: auto;
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 90;
+      background: #2E1821;
+      color: #FFF;
+      border: 1px solid rgba(253, 164, 175, 0.45);
+      padding: 11px 16px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 12px 26px rgba(0, 0, 0, 0.25);
+    }
+
+    .row-flex { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .gap-sm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 10px; padding-top: 0; text-align: center; }
+    .sig-preparer { display: flex; flex-direction: column; align-items: center; line-height: 1.25; }
+    .sig-preparer .sig-line { margin: 0 0 2px; }
+    .sig-preparer .sig-name,
+    .sig-preparer .sig-role { margin: 0; line-height: 1.2; }
+    .sig-abbot { display: flex; flex-direction: column; align-items: center; line-height: 1.25; }
+    .sig-abbot .sig-check { margin: 0 0 4px; font-weight: 700; }
+    .sig-abbot .sig-line { margin: 0 0 2px; }
+    .sig-abbot .sig-abbot-space { height: 32px; width: 100%; }
+    .sig-abbot .sig-name,
+    .sig-abbot .sig-role { margin: 0; line-height: 1.2; }
+    .sig-report-block { width: 300px; display: flex; flex-direction: column; align-items: center; }
+    .sig-report-block .sig-line { margin: 0 0 2px; }
+    .sig-report-block .sig-name,
+    .sig-report-block .sig-role { margin: 0; line-height: 1.2; }
+    .sheet-note-below-sig {
+      margin-top: auto;
+      padding-top: 22px;
+      font-size: 15px;
+      line-height: 1.4;
+      color: #000;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    @media print {
+      .no-print { display: none !important; }
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #FFF !important;
+        line-height: 1.12 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+      .sheet-paper { border: none !important; box-shadow: none !important; padding: 0 !important; border-radius: 0 !important; }
+
+      .sheet-landscape {
+        display: block !important;
+        width: 100% !important;
+        max-width: none !important;
+        min-height: 0 !important;
+        height: auto !important;
+        max-height: 186mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        line-height: 1.12 !important;
+        overflow: hidden;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      .sheet-portrait {
+        display: block !important;
+        width: 100% !important;
+        max-width: none !important;
+        min-height: 0 !important;
+        height: auto !important;
+        max-height: 273mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        line-height: 1.14 !important;
+        overflow: hidden;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      .sheet-landscape h2,
+      .sheet-portrait h2,
+      .sheet-landscape p,
+      .sheet-portrait p,
+      .sheet-landscape div,
+      .sheet-portrait div {
+        line-height: 1.12 !important;
+      }
+
+      .sheet-landscape h2,
+      .sheet-portrait h2 {
+        margin-top: 0 !important;
+        margin-bottom: 1px !important;
+      }
+
+      .sheet-badge {
+        padding: 1px 8px !important;
+        font-size: 11.5pt !important;
+        margin-bottom: 2px !important;
+      }
+
+      .sheet-header-block {
+        margin-bottom: 2px !important;
+        line-height: 1.12 !important;
+      }
+
+      .sheet-header-block h2,
+      .sheet-header-block .sheet-header-line {
+        font-size: 16pt !important;
+        line-height: 1.12 !important;
+        margin: 0 !important;
+      }
+
+      /* Prevent long Form 2 bank detail lines from wrapping into extra vertical lines on print */
+      .sheet-landscape .sheet-header-line {
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+      }
+
+      .sheet-landscape .table-wrap,
+      .sheet-portrait .table-wrap {
+        margin-top: 0 !important;
+        overflow: visible !important;
+      }
+
+      .sig-grid {
+        margin-top: 4px !important;
+        padding-top: 0 !important;
+        gap: 12px !important;
+        line-height: 1.12 !important;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+
+      .sig-preparer,
+      .sig-abbot,
+      .sig-report-block {
+        line-height: 1.12 !important;
+      }
+
+      .sig-preparer .sig-line,
+      .sig-preparer .sig-name,
+      .sig-preparer .sig-role,
+      .sig-abbot .sig-check,
+      .sig-abbot .sig-line,
+      .sig-abbot .sig-name,
+      .sig-abbot .sig-role,
+      .sig-report-block .sig-line,
+      .sig-report-block .sig-name,
+      .sig-report-block .sig-role {
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1.12 !important;
+      }
+
+      /* Preserve blank handwritten signature space for the abbot without overflowing page 1 */
+      .sig-abbot .sig-abbot-space {
+        height: 22px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+
+      /* Anchor official note cleanly at the bottom of page 1 */
+      .sheet-note-below-sig {
+        margin-top: 6px !important;
+        padding-top: 0 !important;
+        font-size: 12pt !important;
+        line-height: 1.12 !important;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+        page-break-before: avoid !important;
+        break-before: avoid !important;
+      }
+
+      .thai-official-font { font-size: 14pt !important; line-height: 1.12 !important; }
+      .thai-official-font,
+      .thai-official-font *,
+      .sheet-paper,
+      .sheet-paper *,
+      .print-bank-all-container,
+      .print-bank-all-container *,
+      .print-bank-all-sheet,
+      .print-bank-all-sheet * {
+        font-family: var(--official-font) !important;
+      }
+      table.official-table { font-size: 11.5pt !important; }
+      table.official-table thead th { font-size: 11.5pt !important; font-weight: 700 !important; }
+      table.official-table th,
+      table.official-table td {
+        padding: 1.5px 4px !important;
+        line-height: 1.12 !important;
+      }
+
+      /* Tighten Form 3 portrait spacing so signatures and notes stay on 1 page */
+      .sheet-portrait .sheet-header-block {
+        margin-bottom: 10px !important;
+      }
+      .sheet-portrait [style*="margin-top:40px"] {
+        margin-top: 18px !important;
+        gap: 16px !important;
+      }
+      .sheet-portrait [style*="margin-top:36px"] {
+        margin-top: 16px !important;
+        font-size: 12.5pt !important;
+        line-height: 1.2 !important;
+      }
+
+      @page {
+        margin: 1cm;
+      }
+      @page ledger_landscape {
+        size: A4 landscape;
+        margin: 1cm;
+      }
+      @page report_portrait {
+        size: A4 portrait;
+        margin: 1cm;
+      }
+
+      .sheet-landscape {
+        page: ledger_landscape !important;
+      }
+      .sheet-portrait,
+      .sheet-portrait-page {
+        page: report_portrait !important;
+      }
+
+      .print-bank-all-container {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .print-bank-all-sheet {
+        page: ledger_landscape !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        break-after: page;
+        page-break-after: always;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .print-bank-all-sheet:last-child {
+        break-after: auto !important;
+        page-break-after: auto !important;
+      }
+    }
+
+    .print-bank-all-container {
+      display: none;
+    }
+
+    .sheet-landscape {
+      width: 100%;
+      max-width: 297mm;
+      min-height: 210mm;
+      margin: 0 auto;
+      padding: 1cm;
+      display: flex;
+      flex-direction: column;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-shell"></div>
+
+  <div id="global-error-overlay" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(46,24,33,0.78);padding:24px;align-items:center;justify-content:center;">
+    <div style="max-width:460px;width:100%;background:#fff;color:#3A222B;border-radius:18px;padding:22px;box-shadow:0 20px 45px rgba(0,0,0,0.3);">
+      <h3 style="margin:0 0 8px;color:#8E3B5B;font-size:18px;font-weight:800;">เกิดข้อผิดพลาดในระบบ</h3>
+      <p id="global-error-text" style="margin:0 0 16px;font-size:14px;color:#4B5563;word-break:break-word;"></p>
+      <button type="button" onclick="window.location.reload()" style="padding:9px 16px;border:none;border-radius:12px;background:#A64B6C;color:#fff;font-weight:700;cursor:pointer;">รีโหลดหน้าเว็บ</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'temple_accounting_sattabongkot_v1';
+      const THEME_KEY = 'temple_accounting_dark_mode_v1';
+
+      const THAI_MONTHS = [
+        'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+        'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+      ];
+
+      const THAI_MONTH_ABBR = {
+        'มกราคม': 'ม.ค.', 'กุมภาพันธ์': 'ก.พ.', 'มีนาคม': 'มี.ค.', 'เมษายน': 'เม.ย.',
+        'พฤษภาคม': 'พ.ค.', 'มิถุนายน': 'มิ.ย.', 'กรกฎาคม': 'ก.ค.', 'สิงหาคม': 'ส.ค.',
+        'กันยายน': 'ก.ย.', 'ตุลาคม': 'ต.ค.', 'พฤศจิกายน': 'พ.ย.', 'ธันวาคม': 'ธ.ค.'
+      };
+
+      const THAI_MONTH_INDEX = Object.fromEntries(THAI_MONTHS.map((m, i) => [m, i]));
+
+      const THAI_BANKS = [
+        'กรุงไทย', 'ออมสิน', 'ธ.ก.ส.', 'กสิกรไทย', 'ไทยพาณิชย์', 'กรุงเทพ',
+        'กรุงศรีอยุธยา', 'ทหารไทยธนชาต', 'ยูโอบี', 'ซีไอเอ็มบี ไทย',
+        'อาคารสงเคราะห์', 'อิสลามแห่งประเทศไทย'
+      ];
+
+      function showFatalError(msg) {
+        const overlay = document.getElementById('global-error-overlay');
+        const text = document.getElementById('global-error-text');
+        if (overlay && text) {
+          text.textContent = String(msg || 'เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ');
+          overlay.style.display = 'flex';
+        }
+      }
+
+      window.addEventListener('error', (e) => {
+        if (e && e.message) showFatalError(e.message);
+      });
+      window.addEventListener('unhandledrejection', (e) => {
+        const reason = e && e.reason;
+        showFatalError(reason && reason.message ? reason.message : String(reason || 'Unhandled Rejection'));
+      });
+
+      function svgIcon(name, size = 16) {
+        const paths = {
+          landmark: '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+          calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+          cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+          printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect width="12" height="8" x="6" y="14" rx="1"/>',
+          moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+          sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+          plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+          pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+          trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+          wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+          building: '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/>',
+          file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+          db: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
+          gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+          dash: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+          download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+          restore: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+          check: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+          x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'
+        };
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
+      }
+
+      function esc(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function createTempleData(id, templeName, templeAddress = 'ตำบลจารพัต อำเภอศีขรภูมิ จังหวัดสุรินทร์') {
+        const defaultYear = '2569';
+        const defaultMonth = 'ธันวาคม';
+        const defaultPeriodKey = getPeriodKey(defaultMonth, defaultYear);
+        const defaultBanks = [
+          {
+            id: `${id}-bank-1`,
+            name: 'กรุงไทย',
+            accountName: templeName,
+            branch: 'ศีขรภูมิ',
+            accountNo: '000-0-00000-0',
+            carryForward: 500,
+            items: [
+              { id: `${id}-b1-1`, type: 'income', day: 11, month: defaultMonth, year: defaultYear, desc: 'นำเงินสดฝากธนาคาร', receipt: '', amount: 5000 },
+              { id: `${id}-b1-2`, type: 'income', day: 15, month: defaultMonth, year: defaultYear, desc: 'รับเงินโอนบริจาค', receipt: '', amount: 10000 }
+            ]
+          },
+          {
+            id: `${id}-bank-2`,
+            name: 'ออมสิน',
+            accountName: templeName,
+            branch: 'แยกวัดหนองบัว',
+            accountNo: '200887060888',
+            carryForward: 0,
+            items: []
+          }
+        ];
+
+        const baseTemple = {
+          id,
+          settings: {
+            templeName,
+            templeAddress,
+            month: defaultMonth,
+            year: defaultYear,
+            preparerName: '(นาย............................................)',
+            preparerRole: 'ไวยาวัจกร / ผู้ที่ได้รับมอบหมาย',
+            abbotName: '(พระครูอนุวัฒน์ปัญญาภรณ์)',
+            abbotRole: `เจ้าอาวาส${templeName}`
+          },
+          cash: { carryForward: 0, items: [] },
+          banks: defaultBanks,
+          selectedBankId: `${id}-bank-1`,
+          years: ['2567', '2568', '2569', '2570'],
+          backups: [],
+          supabase: { url: '', anonKey: '', bucket: 'temple-backups' },
+          periods: {}
+        };
+
+        baseTemple.periods[defaultPeriodKey] = createPeriodRecord(
+          defaultMonth,
+          defaultYear,
+          0,
+          defaultBanks.map((b) => ({ id: b.id, opening: Number(b.carryForward || 0) })),
+          [],
+          Object.fromEntries(defaultBanks.map((b) => [b.id, [...(b.items || [])]])),
+          false
+        );
+
+        return baseTemple;
+      }
+
+      function getPeriodKey(monthName, buddhistYear) {
+        const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+        const ceYear = (parseInt(buddhistYear, 10) || 2569) - 543;
+        return `${String(ceYear).padStart(4, '0')}-${String(idx + 1).padStart(2, '0')}`;
+      }
+
+      function getNextPeriodMeta(monthName, buddhistYear) {
+        const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+        let yr = parseInt(buddhistYear, 10) || 2569;
+        let nextIdx = idx + 1;
+        if (nextIdx > 11) {
+          nextIdx = 0;
+          yr += 1;
+        }
+        const nextMonth = THAI_MONTHS[nextIdx];
+        const nextYear = String(yr);
+        return { month: nextMonth, year: nextYear, key: getPeriodKey(nextMonth, nextYear) };
+      }
+
+      function createPeriodRecord(monthName, buddhistYear, openingCash = 0, bankOpenings = [], cashItems = [], bankItemsMap = {}, closed = false) {
+        const openingBanks = {};
+        const bankItems = {};
+        (bankOpenings || []).forEach((entry) => {
+          const bankId = typeof entry === 'string' ? entry : entry.id;
+          const openingVal = typeof entry === 'string' ? 0 : Number(entry.opening || 0);
+          if (bankId) {
+            openingBanks[bankId] = openingVal;
+            bankItems[bankId] = Array.isArray(bankItemsMap[bankId]) ? bankItemsMap[bankId] : [];
+          }
+        });
+        return {
+          key: getPeriodKey(monthName, buddhistYear),
+          month: monthName,
+          year: String(buddhistYear),
+          openingCash: Number(openingCash || 0),
+          openingBanks,
+          cashItems: Array.isArray(cashItems) ? cashItems : [],
+          bankItems,
+          closed: Boolean(closed),
+          closedAt: closed ? new Date().toLocaleString('th-TH') : ''
+        };
+      }
+
+      function normalizeTemplePeriods(temple) {
+        const t = {
+          ...temple,
+          settings: { ...temple.settings },
+          cash: { carryForward: Number(temple.cash?.carryForward || 0), items: Array.isArray(temple.cash?.items) ? [...temple.cash.items] : [] },
+          banks: Array.isArray(temple.banks) ? temple.banks.map((b) => ({ ...b, items: Array.isArray(b.items) ? [...b.items] : [] })) : [],
+          periods: temple.periods && typeof temple.periods === 'object' ? { ...temple.periods } : {}
+        };
+
+        const activeKey = getPeriodKey(t.settings.month, t.settings.year);
+        if (!t.periods[activeKey]) {
+          const bankOpenings = t.banks.map((b) => ({ id: b.id, opening: Number(b.carryForward || 0) }));
+          const bankItemsMap = Object.fromEntries(t.banks.map((b) => [b.id, [...(b.items || [])]]));
+          t.periods[activeKey] = createPeriodRecord(
+            t.settings.month,
+            t.settings.year,
+            t.cash.carryForward,
+            bankOpenings,
+            t.cash.items,
+            bankItemsMap,
+            false
+          );
+        }
+
+        const activePeriod = t.periods[activeKey];
+        t.cash = {
+          carryForward: Number(activePeriod.openingCash ?? t.cash.carryForward ?? 0),
+          items: Array.isArray(activePeriod.cashItems) ? [...activePeriod.cashItems] : []
+        };
+        t.banks = t.banks.map((b) => {
+          const opening = activePeriod.openingBanks && Object.prototype.hasOwnProperty.call(activePeriod.openingBanks, b.id)
+            ? Number(activePeriod.openingBanks[b.id] || 0)
+            : Number(b.carryForward || 0);
+          const items = activePeriod.bankItems && Array.isArray(activePeriod.bankItems[b.id])
+            ? [...activePeriod.bankItems[b.id]]
+            : [];
+          return { ...b, carryForward: opening, items };
+        });
+
+        return t;
+      }
+
+      function getDefaultStore() {
+        const first = createTempleData('temple-1', 'วัดพันษี');
+        return { activeTempleId: first.id, temples: [first] };
+      }
+
+      function loadStore() {
+        try {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          if (!raw) return getDefaultStore();
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.temples) && parsed.temples.length > 0) {
+            return {
+              ...parsed,
+              temples: parsed.temples.map(normalizeTemplePeriods)
+            };
+          }
+          return getDefaultStore();
+        } catch {
+          return getDefaultStore();
+        }
+      }
+
+      function formatMoney(num) {
+        return Number(num || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+
+      function formatAccountingMoney(num) {
+        const val = Number(num || 0);
+        if (val === 0) return '-';
+        if (val < 0) return `(${formatMoney(Math.abs(val))})`;
+        return formatMoney(val);
+      }
+
+      function getDaysInThaiMonth(monthName, buddhistYear) {
+        const idx = THAI_MONTH_INDEX[monthName] ?? 0;
+        const ceYear = (parseInt(buddhistYear, 10) || 2568) - 543;
+        return new Date(ceYear, idx + 1, 0).getDate();
+      }
+
+      function thaiBahtText(amount) {
+        let num = Number(amount || 0);
+        if (Number.isNaN(num)) return 'ศูนย์บาทถ้วน';
+        const isNeg = num < 0;
+        num = Math.abs(num);
+        const txtNum = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+        const txtDigit = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน', 'ล้าน'];
+        const convertInt = (str) => {
+          let res = '';
+          for (let i = 0; i < str.length; i += 1) {
+            const n = parseInt(str[i], 10);
+            const pos = str.length - i - 1;
+            const dPos = pos % 6;
+            if (n !== 0) {
+              if (dPos === 1 && n === 1) res += 'สิบ';
+              else if (dPos === 1 && n === 2) res += 'ยี่สิบ';
+              else if (dPos === 0 && n === 1 && str.length > 1 && str[i - 1] !== '0') res += 'เอ็ด';
+              else res += txtNum[n] + txtDigit[dPos];
+            }
+            if (pos > 0 && dPos === 0) res += 'ล้าน';
+          }
+          return res;
+        };
+        const [intPart, decPart] = num.toFixed(2).split('.');
+        let out = isNeg ? 'ลบ' : '';
+        if (parseInt(intPart, 10) === 0 && parseInt(decPart, 10) === 0) return 'ศูนย์บาทถ้วน';
+        if (parseInt(intPart, 10) > 0) out += `${convertInt(intPart)}บาท`;
+        out += parseInt(decPart, 10) === 0 ? 'ถ้วน' : `${convertInt(decPart)}สตางค์`;
+        return out;
+      }
+
+      function calculateLedger(carryForward, items) {
+        const carry = Number(carryForward || 0);
+        let totalIncome = carry;
+        let totalExpense = 0;
+        (items || []).forEach((it) => {
+          const amt = Number(it.amount || 0);
+          if (it.type === 'income') totalIncome += amt;
+          else totalExpense += amt;
+        });
+        return { carryForward: carry, totalIncome, totalExpense, balance: totalIncome - totalExpense };
+      }
+
+      async function computeSnapshotHash(payloadText) {
+        try {
+          if (window.crypto && window.crypto.subtle) {
+            const bytes = new TextEncoder().encode(payloadText);
+            const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+            return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+          }
+        } catch {}
+        let h = 0;
+        for (let i = 0; i < payloadText.length; i += 1) h = (h * 31 + payloadText.charCodeAt(i)) >>> 0;
+        return h.toString(16).padStart(8, '0');
+      }
+
+      const state = {
+        store: loadStore(),
+        activeTab: 'dashboard',
+        darkMode: window.localStorage.getItem(THEME_KEY) === '1',
+        toast: '',
+        toastTimer: null,
+        modals: {
+          txOpen: false,
+          editingTx: null,
+          txForm: { category: 'cash_income', bankId: '', day: 1, month: 'ธันวาคม', year: '2569', desc: '', receipt: '', amount: '' },
+          bankOpen: false,
+          editingBankId: null,
+          bankForm: { name: 'กรุงไทย', customName: '', accountName: '', branch: '', accountNo: '', carryForward: 0 },
+          templeOpen: false,
+          templeForm: { name: '', address: 'ตำบลจารพัต อำเภอศีขรภูมิ จังหวัดสุรินทร์' },
+          yearOpen: false,
+          yearValue: '2571',
+          confirm: null
+        },
+        supabaseDraft: { url: '', anonKey: '', bucket: 'temple-backups', templeId: '' }
+      };
+
+      function getTemple() {
+        const found = state.store.temples.find((t) => t.id === state.store.activeTempleId) || state.store.temples[0];
+        return normalizeTemplePeriods(found);
+      }
+
+      function isCurrentPeriodClosed(temple = null) {
+        const t = temple || getTemple();
+        const key = getPeriodKey(t.settings.month, t.settings.year);
+        return Boolean(t.periods?.[key]?.closed);
+      }
+
+      function saveStore() {
+        try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.store)); } catch {}
+      }
+
+      function showToast(msg) {
+        if (state.toastTimer) {
+          window.clearTimeout(state.toastTimer);
+          state.toastTimer = null;
+        }
+        state.toast = String(msg || '');
+        render();
+        if (state.toast) {
+          state.toastTimer = window.setTimeout(() => {
+            state.toast = '';
+            state.toastTimer = null;
+            render();
+          }, 3200);
+        }
+      }
+
+      function updateTemple(updater) {
+        const idx = state.store.temples.findIndex((t) => t.id === state.store.activeTempleId);
+        const tIdx = idx >= 0 ? idx : 0;
+        const current = normalizeTemplePeriods(state.store.temples[tIdx]);
+        const updated = normalizeTemplePeriods(updater(current));
+        const key = getPeriodKey(updated.settings.month, updated.settings.year);
+        const bankOpenings = updated.banks.map((b) => ({ id: b.id, opening: Number(b.carryForward || 0) }));
+        const bankItemsMap = Object.fromEntries(updated.banks.map((b) => [b.id, [...(b.items || [])]]));
+        const existingPeriod = updated.periods[key] || createPeriodRecord(updated.settings.month, updated.settings.year);
+
+        updated.periods[key] = {
+          ...existingPeriod,
+          key,
+          month: updated.settings.month,
+          year: String(updated.settings.year),
+          openingCash: Number(updated.cash.carryForward || 0),
+          openingBanks: Object.fromEntries(bankOpenings.map((x) => [x.id, x.opening])),
+          cashItems: [...(updated.cash.items || [])],
+          bankItems: bankItemsMap
+        };
+
+        state.store.temples[tIdx] = updated;
+        saveStore();
+        render();
+      }
+
+      function switchPeriod(nextMonth, nextYear) {
+        updateTemple((p) => {
+          const targetMonth = nextMonth || p.settings.month;
+          const targetYear = String(nextYear || p.settings.year);
+          const targetKey = getPeriodKey(targetMonth, targetYear);
+          const nextPeriods = { ...p.periods };
+
+          if (!nextPeriods[targetKey]) {
+            const bankOpenings = p.banks.map((b) => ({ id: b.id, opening: 0 }));
+            nextPeriods[targetKey] = createPeriodRecord(targetMonth, targetYear, 0, bankOpenings, [], {}, false);
+          }
+
+          const targetRecord = nextPeriods[targetKey];
+          const nextBanks = p.banks.map((b) => ({
+            ...b,
+            carryForward: Number(targetRecord.openingBanks?.[b.id] ?? 0),
+            items: Array.isArray(targetRecord.bankItems?.[b.id]) ? [...targetRecord.bankItems[b.id]] : []
+          }));
+
+          return {
+            ...p,
+            settings: { ...p.settings, month: targetMonth, year: targetYear },
+            cash: {
+              carryForward: Number(targetRecord.openingCash ?? 0),
+              items: Array.isArray(targetRecord.cashItems) ? [...targetRecord.cashItems] : []
+            },
+            banks: nextBanks,
+            periods: nextPeriods
+          };
+        });
+      }
+
+      function closeAndCarryForwardCurrentPeriod() {
+        const t = getTemple();
+        const currentKey = getPeriodKey(t.settings.month, t.settings.year);
+        const nextMeta = getNextPeriodMeta(t.settings.month, t.settings.year);
+        const cashLedger = calculateLedger(t.cash.carryForward, t.cash.items);
+        const bankLedgers = (t.banks || []).map((b) => ({ bank: b, ledger: calculateLedger(b.carryForward, b.items) }));
+        const totalBankBalance = bankLedgers.reduce((s, e) => s + e.ledger.balance, 0);
+        const grandTotal = cashLedger.balance + totalBankBalance;
+        const alreadyExists = Boolean(t.periods?.[nextMeta.key]);
+
+        state.modals.confirm = {
+          title: 'ปิดงวดและยกยอดไปเดือนถัดไป',
+          message: alreadyExists
+            ? `งวด ${nextMeta.month} พ.ศ. ${nextMeta.year} มีอยู่แล้ว ระบบจะไม่เขียนทับข้อมูลเดิม แต่จะทำเครื่องหมายปิดงวด ${t.settings.month} พ.ศ. ${t.settings.year} (ยอดรวม ${formatMoney(grandTotal)} บาท) ใช่หรือไม่?`
+            : `ยืนยันปิดงวด ${t.settings.month} พ.ศ. ${t.settings.year} และยกยอดคงเหลือ (เงินสด ${formatMoney(cashLedger.balance)} บาท + ธนาคาร ${formatMoney(totalBankBalance)} บาท = ${formatMoney(grandTotal)} บาท) ไปเป็นยอดยกมาของ ${nextMeta.month} พ.ศ. ${nextMeta.year} โดยไม่คัดลอกรายการย่อยใช่หรือไม่?`,
+          confirmLabel: 'ยืนยันปิดงวดและยกยอด',
+          tone: 'primary',
+          onConfirm: () => {
+            updateTemple((p) => {
+              const cKey = getPeriodKey(p.settings.month, p.settings.year);
+              const nMeta = getNextPeriodMeta(p.settings.month, p.settings.year);
+              const cCashLedger = calculateLedger(p.cash.carryForward, p.cash.items);
+              const cBankOpenings = p.banks.map((b) => ({
+                id: b.id,
+                opening: calculateLedger(b.carryForward, b.items).balance
+              }));
+
+              const nextPeriods = { ...p.periods };
+              const prevRecord = nextPeriods[cKey] || createPeriodRecord(p.settings.month, p.settings.year);
+              nextPeriods[cKey] = {
+                ...prevRecord,
+                closed: true,
+                closedAt: new Date().toLocaleString('th-TH')
+              };
+
+              const nextYears = Array.from(new Set([...(p.years || []), String(nMeta.year)]));
+
+              if (!nextPeriods[nMeta.key]) {
+                nextPeriods[nMeta.key] = createPeriodRecord(
+                  nMeta.month,
+                  nMeta.year,
+                  cCashLedger.balance,
+                  cBankOpenings,
+                  [],
+                  {},
+                  false
+                );
+              }
+
+              const targetRecord = nextPeriods[nMeta.key];
+              const nextBanks = p.banks.map((b) => ({
+                ...b,
+                carryForward: Number(targetRecord.openingBanks?.[b.id] ?? 0),
+                items: Array.isArray(targetRecord.bankItems?.[b.id]) ? [...targetRecord.bankItems[b.id]] : []
+              }));
+
+              return {
+                ...p,
+                years: nextYears,
+                settings: { ...p.settings, month: nMeta.month, year: nMeta.year },
+                cash: {
+                  carryForward: Number(targetRecord.openingCash ?? 0),
+                  items: Array.isArray(targetRecord.cashItems) ? [...targetRecord.cashItems] : []
+                },
+                banks: nextBanks,
+                periods: nextPeriods
+              };
+            });
+            showToast(`ปิดงวดเรียบร้อย และยกยอดไป ${nextMeta.month} พ.ศ. ${nextMeta.year} แล้ว`);
+          }
+        };
+        render();
+      }
+
+      function togglePeriodLock() {
+        const t = getTemple();
+        const key = getPeriodKey(t.settings.month, t.settings.year);
+        const currentlyClosed = Boolean(t.periods?.[key]?.closed);
+        updateTemple((p) => {
+          const nextPeriods = { ...p.periods };
+          const rec = nextPeriods[key] || createPeriodRecord(p.settings.month, p.settings.year);
+          nextPeriods[key] = {
+            ...rec,
+            closed: !currentlyClosed,
+            closedAt: !currentlyClosed ? new Date().toLocaleString('th-TH') : ''
+          };
+          return { ...p, periods: nextPeriods };
+        });
+        showToast(!currentlyClosed ? `ปิดงวด ${t.settings.month} พ.ศ. ${t.settings.year} แล้ว` : `ปลดล็อกงวด ${t.settings.month} พ.ศ. ${t.settings.year} เพื่อแก้ไขแล้ว`);
+      }
+
+      function syncSupabaseDraft() {
+        const t = getTemple();
+        if (state.supabaseDraft.templeId !== t.id) {
+          state.supabaseDraft = {
+            url: t.supabase?.url || '',
+            anonKey: t.supabase?.anonKey || '',
+            bucket: t.supabase?.bucket || 'temple-backups',
+            templeId: t.id
+          };
+        }
+      }
+
+      function applyTheme() {
+        document.documentElement.classList.toggle('dark', Boolean(state.darkMode));
+        try { window.localStorage.setItem(THEME_KEY, state.darkMode ? '1' : '0'); } catch {}
+      }
+
+      function openTxModal(category = 'cash_income', bankId = '', tx = null) {
+        if (isCurrentPeriodClosed()) {
+          showToast('งวดเดือนนี้ถูกปิดงวดแล้ว กรุณากดปลดล็อกงวดก่อนแก้ไขหรือบันทึกรายการ');
+          return;
+        }
+        const t = getTemple();
+        const defaultBank = bankId || t.selectedBankId || t.banks[0]?.id || '';
+        if (tx) {
+          const cat = tx.source === 'cash'
+            ? (tx.type === 'expense' ? 'cash_expense' : 'cash_income')
+            : (tx.type === 'expense' ? 'bank_expense' : 'bank_income');
+          state.modals.editingTx = { id: tx.id, source: tx.source || 'cash', bankId: tx.bankId || defaultBank };
+          state.modals.txForm = {
+            category: cat,
+            bankId: tx.bankId || defaultBank,
+            day: Number(tx.day) || 1,
+            month: tx.month || t.settings.month,
+            year: String(tx.year || t.settings.year),
+            desc: tx.desc || '',
+            receipt: tx.receipt || '',
+            amount: String(tx.amount ?? '')
+          };
+        } else {
+          state.modals.editingTx = null;
+          state.modals.txForm = {
+            category,
+            bankId: defaultBank,
+            day: 1,
+            month: t.settings.month,
+            year: t.settings.year,
+            desc: '',
+            receipt: '',
+            amount: ''
+          };
+        }
+        state.modals.txOpen = true;
+        render();
+      }
+
+      function openBankModal(bank = null) {
+        const t = getTemple();
+        if (bank) {
+          const isStd = THAI_BANKS.includes(bank.name);
+          state.modals.editingBankId = bank.id;
+          state.modals.bankForm = {
+            name: isStd ? bank.name : 'อื่นๆ',
+            customName: isStd ? '' : bank.name,
+            accountName: bank.accountName || t.settings.templeName || '',
+            branch: bank.branch === '-' ? '' : (bank.branch || ''),
+            accountNo: bank.accountNo || '',
+            carryForward: Number(bank.carryForward || 0)
+          };
+        } else {
+          state.modals.editingBankId = null;
+          state.modals.bankForm = {
+            name: 'กรุงไทย',
+            customName: '',
+            accountName: t.settings.templeName || '',
+            branch: '',
+            accountNo: '',
+            carryForward: 0
+          };
+        }
+        state.modals.bankOpen = true;
+        render();
+      }
+
+      function renderLedgerSheet(isCash, bankOverride = null, hideToolbar = false) {
+        const t = getTemple();
+        const bank = bankOverride || t.banks.find((b) => b.id === t.selectedBankId) || t.banks[0] || null;
+        const carry = isCash ? Number(t.cash.carryForward || 0) : Number(bank?.carryForward || 0);
+        const items = isCash ? (t.cash.items || []) : (bank?.items || []);
+        const ledger = calculateLedger(carry, items);
+        const monthAbbr = THAI_MONTH_ABBR[t.settings.month] || t.settings.month;
+        const daysInMonth = getDaysInThaiMonth(t.settings.month, t.settings.year);
+
+        const sorted = [...items].sort((a, b) => Number(a.day) - Number(b.day));
+        let running = carry;
+        const grouped = new Map();
+        sorted.forEach((it) => {
+          const key = `${it.year || t.settings.year}__${it.month || t.settings.month}__${Number(it.day) || 1}`;
+          if (!grouped.has(key)) grouped.set(key, { year: it.year || t.settings.year, month: it.month || t.settings.month, day: Number(it.day) || 1, incomes: [], expenses: [] });
+          const b = grouped.get(key);
+          if (it.type === 'income') b.incomes.push(it);
+          else b.expenses.push(it);
+        });
+
+        const rows = [{
+          isCarry: true,
+          day: 1,
+          month: t.settings.month,
+          year: t.settings.year,
+          income: { desc: 'ยอดคงเหลือยกมาจากเดือนก่อน', receipt: '-', amount: carry },
+          expense: null,
+          balance: running
+        }];
+
+        grouped.forEach((b) => {
+          const n = Math.max(b.incomes.length, b.expenses.length);
+          for (let i = 0; i < n; i += 1) {
+            const inc = b.incomes[i] || null;
+            const exp = b.expenses[i] || null;
+            if (inc) running += Number(inc.amount || 0);
+            if (exp) running -= Number(exp.amount || 0);
+            rows.push({ isCarry: false, day: b.day, month: b.month, year: b.year, income: inc, expense: exp, balance: running });
+          }
+        });
+
+        const toolbar = `
+          <div class="card no-print" style="margin-bottom:16px;">
+            <div class="row-flex">
+              ${!isCash ? `
+                <div class="gap-sm">
+                  <label class="font-bold" style="font-size:13px;">เลือกบัญชี:</label>
+                  <select id="bank-selector" class="btn btn-sm">
+                    ${t.banks.map((b, i) => `<option value="${esc(b.id)}" ${b.id === bank?.id ? 'selected' : ''}>2.${i + 1} ธ.${esc(b.name)} • ${esc(b.accountName || t.settings.templeName)} สาขา${esc(b.branch)} (${esc(b.accountNo)})</option>`).join('')}
+                  </select>
+                  ${bank ? `<button type="button" class="btn btn-amber btn-sm" id="btn-edit-bank-toolbar">${svgIcon('pencil', 13)} แก้ไขบัญชี</button>` : ''}
+                  <button type="button" class="btn btn-soft-rose btn-sm" id="btn-add-bank-toolbar">${svgIcon('plus', 13)} เพิ่มบัญชี</button>
+                  ${t.banks.length > 1 && bank ? `<button type="button" class="btn btn-sm" style="color:#be123c;" id="btn-del-bank-toolbar">${svgIcon('trash', 13)} ลบบัญชี</button>` : ''}
+                </div>
+              ` : `<h3 style="margin:0;font-size:16px;font-weight:800;color:#8E3B5B;">แบบที่ 1 เงินสด (บัญชีรายรับ - รายจ่าย)</h3>`}
+
+              <div class="gap-sm">
+                <div class="pill-box" style="border-radius:12px;padding:5px 10px;">
+                  <span>ยอดยกมา:</span>
+                  <input type="number" step="0.01" id="carry-input" value="${carry === 0 ? '' : esc(carry)}" placeholder="0" ${isCurrentPeriodClosed() ? 'disabled' : ''} style="width:96px;text-align:right;font-weight:700;border:1px solid var(--border);border-radius:8px;padding:2px 6px;background:var(--surface);color:var(--text);" />
+                  <span>บาท</span>
+                </div>
+                <button type="button" class="btn btn-primary" id="btn-open-tx-sheet" ${isCurrentPeriodClosed() ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : ''}>${svgIcon('plus', 15)} บันทึกรายการรับ-จ่าย</button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        const bodyRows = rows.map((r) => {
+          const abbr = THAI_MONTH_ABBR[r.month] || monthAbbr;
+          const inc = r.income;
+          const exp = r.expense;
+          const incActions = !r.isCarry && inc ? `
+            <span style="display:inline-flex;align-items:center;gap:2px;padding:1px 4px;border-radius:6px;background:#ecfdf5;border:1px solid #a7f3d0;">
+              <span style="font-size:10px;font-weight:700;color:#065f46;">รับ</span>
+              <button type="button" class="tx-edit-btn" data-src="${isCash ? 'cash' : 'bank'}" data-bank="${esc(bank?.id || '')}" data-id="${esc(inc.id)}" title="แก้ไข" style="border:none;background:none;color:#b45309;cursor:pointer;padding:1px;">${svgIcon('pencil', 12)}</button>
+              <button type="button" class="tx-del-btn" data-src="${isCash ? 'cash' : 'bank'}" data-bank="${esc(bank?.id || '')}" data-id="${esc(inc.id)}" title="ลบ" style="border:none;background:none;color:#e11d48;cursor:pointer;padding:1px;">${svgIcon('trash', 12)}</button>
+            </span>` : '';
+          const expActions = !r.isCarry && exp ? `
+            <span style="display:inline-flex;align-items:center;gap:2px;padding:1px 4px;border-radius:6px;background:#fff1f2;border:1px solid #fecdd3;">
+              <span style="font-size:10px;font-weight:700;color:#9f1239;">จ่าย</span>
+              <button type="button" class="tx-edit-btn" data-src="${isCash ? 'cash' : 'bank'}" data-bank="${esc(bank?.id || '')}" data-id="${esc(exp.id)}" title="แก้ไข" style="border:none;background:none;color:#b45309;cursor:pointer;padding:1px;">${svgIcon('pencil', 12)}</button>
+              <button type="button" class="tx-del-btn" data-src="${isCash ? 'cash' : 'bank'}" data-bank="${esc(bank?.id || '')}" data-id="${esc(exp.id)}" title="ลบ" style="border:none;background:none;color:#e11d48;cursor:pointer;padding:1px;">${svgIcon('trash', 12)}</button>
+            </span>` : '';
+
+          return `
+            <tr>
+              <td class="text-center tabular">${esc(abbr)}</td>
+              <td class="text-center tabular">${esc(r.day)}</td>
+              <td>${inc ? esc(inc.desc) : ''}</td>
+              <td class="text-center">${inc && inc.receipt?.trim() ? esc(inc.receipt) : '-'}</td>
+              <td class="text-right tabular">${inc ? formatAccountingMoney(inc.amount) : '-'}</td>
+              <td class="text-center tabular">${esc(abbr)}</td>
+              <td class="text-center tabular">${esc(r.day)}</td>
+              <td>${exp ? esc(exp.desc) : ''}</td>
+              <td class="text-center">${exp && exp.receipt?.trim() ? esc(exp.receipt) : '-'}</td>
+              <td class="text-right tabular">${exp ? formatAccountingMoney(exp.amount) : '-'}</td>
+              <td class="text-right tabular font-bold">${formatAccountingMoney(r.balance)}</td>
+              <td class="text-center no-print tabular">${incActions} ${expActions}</td>
+            </tr>
+          `;
+        }).join('');
+
+        return `
+          ${hideToolbar ? '' : toolbar}
+          <div class="sheet-paper sheet-landscape thai-official-font">
+            <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+              <span class="sheet-badge">${isCash ? 'แบบที่ 1 เงินสด' : 'แบบที่ 2 เงินฝากธนาคาร'}</span>
+            </div>
+            <div class="sheet-header-block">
+              <h2>${isCash ? 'บัญชีรายรับ - บัญชีรายจ่าย (เงินสด)' : 'บัญชีรายรับ - บัญชีรายจ่าย (เงินฝากธนาคาร)'}</h2>
+              <div class="sheet-header-line">${esc(t.settings.templeName)} ${esc(t.settings.templeAddress)}</div>
+              <div class="sheet-header-line is-regular">ประจำเดือน ${esc(t.settings.month)} พ.ศ. ${esc(t.settings.year)}</div>
+              <div class="sheet-header-line is-regular">(ตั้งแต่วันที่ 1 เดือน ${esc(t.settings.month)} พ.ศ. ${esc(t.settings.year)} ถึง วันที่ ${daysInMonth} เดือน ${esc(t.settings.month)} พ.ศ. ${esc(t.settings.year)})</div>
+              ${!isCash && bank ? `
+                <div class="sheet-header-line is-regular">ชื่อบัญชี ${esc((bank.accountName || t.settings.templeName || '-').trim() || '-')} &nbsp; ธนาคาร${esc((bank.name || '-').trim() || '-')} &nbsp; สาขา${esc((bank.branch || '-').trim() || '-')} &nbsp; เลขที่บัญชี ${esc((bank.accountNo || '-').trim() || '-')}</div>
+              ` : ''}
+            </div>
+            <div class="table-wrap">
+              <table class="official-table">
+                <thead>
+                  <tr>
+                    <th colspan="2">พ.ศ. ${esc(t.settings.year)}</th>
+                    <th rowspan="2">รายการรับ</th>
+                    <th rowspan="2">ใบเสร็จ<br/>เลขที่</th>
+                    <th rowspan="2">จำนวนเงิน</th>
+                    <th colspan="2">พ.ศ. ${esc(t.settings.year)}</th>
+                    <th rowspan="2">รายการจ่าย</th>
+                    <th rowspan="2">ใบเสร็จ<br/>เลขที่</th>
+                    <th rowspan="2">จำนวนเงิน</th>
+                    <th rowspan="2">เงินคงเหลือ</th>
+                    <th rowspan="2" class="no-print">จัดการรับ / จ่าย</th>
+                  </tr>
+                  <tr>
+                    <th>เดือน</th><th>วันที่</th><th>เดือน</th><th>วันที่</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${bodyRows}
+                  <tr class="font-bold summary-row-no-left-bottom">
+                    <td colspan="4" class="text-right summary-label-cell">รวมรายรับ</td>
+                    <td class="text-right tabular double-bottom summary-amount-cell">${formatAccountingMoney(ledger.totalIncome)}</td>
+                    <td colspan="4" class="text-right summary-label-cell">รวมรายจ่าย</td>
+                    <td class="text-right tabular double-bottom summary-amount-cell">${formatAccountingMoney(ledger.totalExpense)}</td>
+                    <td class="text-right tabular double-bottom summary-amount-cell">${formatAccountingMoney(ledger.balance)}</td>
+                    <td class="no-print summary-trailing-cell"></td>
+                  </tr>
+                  <tr class="font-bold summary-row-no-left-bottom">
+                    <td colspan="10" class="text-right carry-label-cell">ยอดคงเหลือยกไป</td>
+                    <td class="text-right tabular double-bottom carry-amount-cell">${formatAccountingMoney(ledger.balance)}</td>
+                    <td class="no-print summary-trailing-cell"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="sig-grid">
+              <div class="sig-preparer">
+                <p class="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p>
+                <div class="sig-name">${esc(t.settings.preparerName)}</div>
+                <div class="sig-role">${esc(t.settings.preparerRole)}</div>
+              </div>
+              <div class="sig-abbot">
+                <p class="sig-check">ตรวจถูกต้องแล้ว</p>
+                <div class="sig-abbot-space" aria-hidden="true"></div>
+                <div class="sig-name">${esc(t.settings.abbotName)}</div>
+                <div class="sig-role">${esc(t.settings.abbotRole)}</div>
+              </div>
+            </div>
+            <div class="sheet-note-below-sig">
+              <span class="font-bold">หมายเหตุ:</span> กำหนดให้รายงาน 1 ตาราง เท่ากับ 1 เดือน
+            </div>
+          </div>
+        `;
+      }
+
+      function renderReportSheet(cashLedger, bankLedgers, grandTotal, daysInMonth) {
+        const t = getTemple();
+        return `
+          <div class="sheet-paper sheet-portrait sheet-portrait-page thai-official-font">
+            <div style="display:flex;justify-content:flex-end;margin-bottom:14px;"><span class="sheet-badge">แบบที่ 3 รายงานเงินคงเหลือ</span></div>
+            <div class="sheet-header-block" style="margin-bottom:22px;">
+              <h2>รายงานเงินคงเหลือของวัด</h2>
+              <div class="sheet-header-line">${esc(t.settings.templeName)} ${esc(t.settings.templeAddress)}</div>
+              <div class="sheet-header-line is-regular">ณ วันที่ ${daysInMonth} เดือน ${esc(t.settings.month)} พ.ศ. ${esc(t.settings.year)} (ณ วันสุดท้ายของเดือน)</div>
+              <div class="sheet-header-line is-regular">----------------------------------------</div>
+            </div>
+            <div class="row-flex" style="margin-bottom:10px;"><span class="font-bold">1. เงินสด / เช็ค</span><span class="tabular">จำนวน <strong style="display:inline-block;min-width:120px;text-align:right;">${formatMoney(cashLedger.balance)}</strong> บาท</span></div>
+            <div class="font-bold" style="margin-bottom:6px;">2. เงินฝากธนาคาร</div>
+            ${bankLedgers.map(({ bank, ledger }, idx) => `
+              <div style="padding-left:28px;margin-bottom:8px;">
+                <div>2.${idx + 1} ธนาคาร${esc(bank.name)} สาขา${esc(bank.branch)} (ชื่อบัญชี: ${esc(bank.accountName || t.settings.templeName)})</div>
+                <div class="row-flex"><span>เลขที่บัญชี ${esc(bank.accountNo)}</span><span class="tabular">จำนวน <strong style="display:inline-block;min-width:120px;text-align:right;">${formatMoney(ledger.balance)}</strong> บาท</span></div>
+              </div>
+            `).join('')}
+            <div class="row-flex font-bold" style="margin-top:14px;"><span>3. รวมทั้งสิ้น</span><span class="tabular">จำนวน <strong style="display:inline-block;min-width:120px;text-align:right;">${formatMoney(grandTotal)}</strong> บาท</span></div>
+            <div class="text-center font-bold" style="margin-top:10px;">ตัวอักษร (${thaiBahtText(grandTotal)})</div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:28px;margin-top:40px;text-align:center;">
+              <div class="sig-report-block"><p class="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p><div class="sig-name">${esc(t.settings.preparerName)}</div><div class="sig-role">${esc(t.settings.preparerRole)}</div></div>
+              <div class="sig-report-block"><p class="sig-line">ลงชื่อ.................................................ผู้รับรอง</p><div class="sig-name">${esc(t.settings.abbotName)}</div><div class="sig-role">${esc(t.settings.abbotRole)}</div></div>
+            </div>
+            <div style="margin-top:36px;font-size:15px;">
+              <div class="font-bold">หมายเหตุ : 1. รายงานเฉพาะส่วนที่เป็นเงินสดของวัด / เช็คในนามชื่อวัด / บัญชีเงินฝากธนาคารชื่อวัด</div>
+              <div style="padding-left:64px;">2. รายงานทุกบัญชีที่ชื่อบัญชีเป็นชื่อวัด</div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderModals() {
+        const t = getTemple();
+        const m = state.modals;
+        let html = '';
+
+        if (m.txOpen) {
+          const days = getDaysInThaiMonth(m.txForm.month, m.txForm.year);
+          const years = Array.from(new Set([...(t.years || ['2567', '2568', '2569', '2570']), String(t.settings.year)])).sort((a, b) => Number(a) - Number(b));
+          const showBank = m.txForm.category !== 'cash_income' && m.txForm.category !== 'cash_expense';
+          html += `
+            <div class="modal-backdrop no-print" id="modal-tx">
+              <form class="modal-card" id="form-tx">
+                <div class="row-flex" style="border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:14px;">
+                  <div>
+                    <h3 style="margin:0;font-size:18px;font-weight:800;color:#8E3B5B;">${m.editingTx ? 'แก้ไขรายการรับ - รายจ่าย' : 'บันทึกรายรับ - รายจ่าย'}</h3>
+                    <div style="font-size:12px;color:var(--muted);">${esc(t.settings.templeName)}</div>
+                  </div>
+                  <button type="button" class="btn btn-sm" id="close-tx">${svgIcon('x', 16)}</button>
+                </div>
+                <div class="field">
+                  <label>ประเภทรายการ</label>
+                  <select id="tx-category">
+                    <option value="cash_income" ${m.txForm.category === 'cash_income' ? 'selected' : ''}>รับเงินสด (แบบที่ 1)</option>
+                    <option value="cash_expense" ${m.txForm.category === 'cash_expense' ? 'selected' : ''}>จ่ายเงินสด (แบบที่ 1)</option>
+                    <option value="bank_income" ${m.txForm.category === 'bank_income' ? 'selected' : ''}>รับเงินเข้าธนาคาร (แบบที่ 2)</option>
+                    <option value="bank_expense" ${m.txForm.category === 'bank_expense' ? 'selected' : ''}>จ่ายเงินจากธนาคาร (แบบที่ 2)</option>
+                    ${!m.editingTx ? `
+                      <option value="deposit_to_bank" ${m.txForm.category === 'deposit_to_bank' ? 'selected' : ''}>นำเงินสดฝากธนาคาร (ลดเงินสด / เพิ่มธนาคาร)</option>
+                      <option value="withdraw_from_bank" ${m.txForm.category === 'withdraw_from_bank' ? 'selected' : ''}>ถอนเงินจากธนาคาร (ลดธนาคาร / เพิ่มเงินสด)</option>
+                    ` : ''}
+                  </select>
+                </div>
+                ${showBank ? `
+                  <div class="field">
+                    <label>บัญชีธนาคาร</label>
+                    <select id="tx-bank">
+                      ${t.banks.map((b, i) => `<option value="${esc(b.id)}" ${b.id === m.txForm.bankId ? 'selected' : ''}>2.${i + 1} ธ.${esc(b.name)} สาขา${esc(b.branch)} (${esc(b.accountNo)})</option>`).join('')}
+                    </select>
+                  </div>
+                ` : ''}
+                <div class="grid-3">
+                  <div class="field">
+                    <label>วันที่</label>
+                    <select id="tx-day">
+                      ${Array.from({ length: days }, (_, i) => i + 1).map((d) => `<option value="${d}" ${Number(m.txForm.day) === d ? 'selected' : ''}>${d}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>เดือน</label>
+                    <select id="tx-month">
+                      ${THAI_MONTHS.map((mo) => `<option value="${mo}" ${m.txForm.month === mo ? 'selected' : ''}>${mo}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>พ.ศ.</label>
+                    <select id="tx-year">
+                      ${years.map((y) => `<option value="${y}" ${String(m.txForm.year) === String(y) ? 'selected' : ''}>${y}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>รายละเอียดรายการ</label>
+                  <input type="text" id="tx-desc" required value="${esc(m.txForm.desc)}" placeholder="เช่น รับบริจาคตู้บุญ / จ่ายค่าน้ำ" />
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>ใบเสร็จเลขที่ (ถ้ามี)</label>
+                    <input type="text" id="tx-receipt" value="${esc(m.txForm.receipt)}" placeholder="เช่น 001/68" />
+                  </div>
+                  <div class="field">
+                    <label>จำนวนเงิน (บาท)</label>
+                    <input type="number" step="0.01" id="tx-amount" required value="${esc(m.txForm.amount)}" placeholder="0.00" />
+                  </div>
+                </div>
+                <div class="gap-sm" style="justify-content:flex-end;margin-top:8px;">
+                  <button type="button" class="btn" id="cancel-tx">ยกเลิก</button>
+                  <button type="submit" class="btn btn-primary">${m.editingTx ? 'บันทึกการแก้ไข' : 'บันทึกรายการ'}</button>
+                </div>
+              </form>
+            </div>
+          `;
+        }
+
+        if (m.bankOpen) {
+          html += `
+            <div class="modal-backdrop no-print" id="modal-bank">
+              <form class="modal-card" id="form-bank">
+                <div class="row-flex" style="margin-bottom:14px;">
+                  <h3 style="margin:0;font-size:18px;font-weight:800;">${m.editingBankId ? 'แก้ไขบัญชีธนาคาร' : 'เพิ่มบัญชีธนาคาร'}</h3>
+                  <button type="button" class="btn btn-sm" id="close-bank">${svgIcon('x', 16)}</button>
+                </div>
+                <div class="field">
+                  <label>ชื่อธนาคาร</label>
+                  <select id="bank-name">
+                    ${THAI_BANKS.map((bn) => `<option value="${bn}" ${m.bankForm.name === bn ? 'selected' : ''}>ธนาคาร${bn}</option>`).join('')}
+                    <option value="อื่นๆ" ${m.bankForm.name === 'อื่นๆ' ? 'selected' : ''}>อื่นๆ (ระบุเอง)</option>
+                  </select>
+                </div>
+                ${m.bankForm.name === 'อื่นๆ' ? `
+                  <div class="field">
+                    <label>ระบุชื่อธนาคาร</label>
+                    <input type="text" id="bank-custom" required value="${esc(m.bankForm.customName)}" placeholder="เช่น ธนาคารเกียรตินาคินภัทร" />
+                  </div>
+                ` : ''}
+                <div class="field">
+                  <label>ชื่อบัญชี</label>
+                  <input type="text" id="bank-account-name" required value="${esc(m.bankForm.accountName)}" placeholder="เช่น วัดพันษี หรือ กองทุนบำรุงวัด" />
+                </div>
+                <div class="field">
+                  <label>สาขา</label>
+                  <input type="text" id="bank-branch" value="${esc(m.bankForm.branch)}" placeholder="เช่น ศีขรภูมิ" />
+                </div>
+                <div class="field">
+                  <label>เลขที่บัญชี</label>
+                  <input type="text" id="bank-account" required value="${esc(m.bankForm.accountNo)}" placeholder="เช่น 000-0-00000-0" />
+                </div>
+                <div class="field">
+                  <label>ยอดยกมา (บาท)</label>
+                  <input type="number" step="0.01" id="bank-carry" value="${esc(m.bankForm.carryForward)}" />
+                </div>
+                <div class="gap-sm" style="justify-content:flex-end;">
+                  <button type="button" class="btn" id="cancel-bank">ยกเลิก</button>
+                  <button type="submit" class="btn btn-primary">${m.editingBankId ? 'บันทึกการแก้ไข' : 'บันทึก'}</button>
+                </div>
+              </form>
+            </div>
+          `;
+        }
+
+        if (m.templeOpen) {
+          html += `
+            <div class="modal-backdrop no-print" id="modal-temple">
+              <form class="modal-card" id="form-temple">
+                <div class="row-flex" style="margin-bottom:14px;">
+                  <h3 style="margin:0;font-size:18px;font-weight:800;">เพิ่มวัดใหม่</h3>
+                  <button type="button" class="btn btn-sm" id="close-temple">${svgIcon('x', 16)}</button>
+                </div>
+                <div class="field"><label>ชื่อวัด</label><input type="text" id="temple-name" required value="${esc(m.templeForm.name)}" placeholder="เช่น วัดหนองบัว" /></div>
+                <div class="field"><label>ที่อยู่วัด</label><input type="text" id="temple-address" value="${esc(m.templeForm.address)}" /></div>
+                <div class="gap-sm" style="justify-content:flex-end;">
+                  <button type="button" class="btn" id="cancel-temple">ยกเลิก</button>
+                  <button type="submit" class="btn btn-primary">บันทึก</button>
+                </div>
+              </form>
+            </div>
+          `;
+        }
+
+        if (m.yearOpen) {
+          html += `
+            <div class="modal-backdrop no-print" id="modal-year">
+              <form class="modal-card" id="form-year">
+                <div class="row-flex" style="margin-bottom:14px;">
+                  <h3 style="margin:0;font-size:18px;font-weight:800;">เพิ่มปี พ.ศ.</h3>
+                  <button type="button" class="btn btn-sm" id="close-year">${svgIcon('x', 16)}</button>
+                </div>
+                <div class="field"><label>ปีพุทธศักราช (พ.ศ.)</label><input type="text" id="year-value" required value="${esc(m.yearValue)}" placeholder="เช่น 2571" /></div>
+                <div class="gap-sm" style="justify-content:flex-end;">
+                  <button type="button" class="btn" id="cancel-year">ยกเลิก</button>
+                  <button type="submit" class="btn btn-primary">บันทึก</button>
+                </div>
+              </form>
+            </div>
+          `;
+        }
+
+        if (m.confirm) {
+          const c = m.confirm;
+          html += `
+            <div class="modal-backdrop no-print" style="z-index:80;">
+              <div class="modal-card">
+                <div class="row-flex" style="margin-bottom:10px;">
+                  <h3 style="margin:0;font-size:18px;font-weight:800;color:#7D2E4C;">${esc(c.title)}</h3>
+                  <button type="button" class="btn btn-sm" id="close-confirm">${svgIcon('x', 16)}</button>
+                </div>
+                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;">${esc(c.message)}</p>
+                <div class="gap-sm" style="justify-content:flex-end;">
+                  <button type="button" class="btn" id="cancel-confirm">ยกเลิก</button>
+                  <button type="button" class="btn ${c.tone === 'danger' ? 'btn-danger' : 'btn-primary'}" id="ok-confirm">${esc(c.confirmLabel || 'ยืนยัน')}</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        return html;
+      }
+
+      function render() {
+        applyTheme();
+        syncSupabaseDraft();
+        const t = getTemple();
+        const cashLedger = calculateLedger(t.cash.carryForward, t.cash.items);
+        const bankLedgers = (t.banks || []).map((b) => ({ bank: b, ledger: calculateLedger(b.carryForward, b.items) }));
+        const totalBankBalance = bankLedgers.reduce((sum, e) => sum + e.ledger.balance, 0);
+        const grandTotal = cashLedger.balance + totalBankBalance;
+        const daysInMonth = getDaysInThaiMonth(t.settings.month, t.settings.year);
+        const monthAbbr = THAI_MONTH_ABBR[t.settings.month] || t.settings.month;
+        const years = Array.from(new Set([...(t.years || ['2567', '2568', '2569', '2570']), String(t.settings.year)])).sort((a, b) => Number(a) - Number(b));
+        const periodClosed = isCurrentPeriodClosed(t);
+        const nextMeta = getNextPeriodMeta(t.settings.month, t.settings.year);
+
+        const navItems = [
+          { id: 'dashboard', label: 'หน้าหลัก', icon: 'dash' },
+          { id: 'entry', label: 'บันทึกรายการ', icon: 'plus' },
+          { id: 'cash', label: 'แบบที่ 1 เงินสด', icon: 'wallet' },
+          { id: 'bank', label: 'แบบที่ 2 เงินฝากธนาคาร', icon: 'building' },
+          { id: 'report', label: 'แบบที่ 3 รายงานเงินคงเหลือ', icon: 'file' },
+          { id: 'backup', label: 'สำรองรายเดือน & Supabase', icon: 'db' },
+          { id: 'settings', label: 'ตั้งค่า & ข้อมูล', icon: 'gear' }
+        ];
+
+        let mainHtml = '';
+        if (state.activeTab === 'dashboard') {
+          mainHtml = `
+            <div class="hero-banner" style="margin-bottom:20px;">
+              <div>
+                <h2 style="margin:0;font-size:24px;font-weight:800;">บันทึกรายรับ - รายจ่าย</h2>
+                <div style="font-size:13px;opacity:0.95;margin-top:4px;">${esc(t.settings.templeName)} • ประจำเดือน ${esc(t.settings.month)} พ.ศ. ${esc(t.settings.year)}</div>
+              </div>
+              <button type="button" class="hero-cta" id="hero-open-tx">${svgIcon('plus', 18)} บันทึกรายรับ - รายจ่าย</button>
+            </div>
+            <div class="stats-grid">
+              <div class="stat-card stat-cash">
+                <div class="stat-label"><span>เงินสดคงเหลือ (แบบที่ 1)</span>${svgIcon('wallet', 20)}</div>
+                <div class="stat-val">${formatMoney(cashLedger.balance)} ฿</div>
+              </div>
+              <div class="stat-card stat-bank">
+                <div class="stat-label"><span>เงินฝากธนาคารรวม (แบบที่ 2)</span>${svgIcon('building', 20)}</div>
+                <div class="stat-val">${formatMoney(totalBankBalance)} ฿</div>
+              </div>
+              <div class="stat-card stat-total">
+                <div class="stat-label"><span>รวมเงินคงเหลือทั้งสิ้น (แบบที่ 3)</span>${svgIcon('file', 20)}</div>
+                <div class="stat-val">${formatMoney(grandTotal)} ฿</div>
+              </div>
+            </div>
+          `;
+        } else if (state.activeTab === 'entry') {
+          const allTx = [];
+          (t.cash.items || []).forEach((it) => allTx.push({ ...it, source: 'cash', sourceLabel: 'เงินสด', bankId: '' }));
+          (t.banks || []).forEach((b) => (b.items || []).forEach((it) => allTx.push({ ...it, source: 'bank', sourceLabel: `ธ.${b.name}`, bankId: b.id })));
+          allTx.sort((a, b) => (Number(b.year || t.settings.year) - Number(a.year || t.settings.year)) || ((THAI_MONTH_INDEX[b.month] ?? 0) - (THAI_MONTH_INDEX[a.month] ?? 0)) || (Number(b.day) - Number(a.day)));
+          mainHtml = `
+            <div class="card" style="margin-bottom:16px;">
+              <div class="row-flex">
+                <div>
+                  <h2 style="margin:0;font-size:18px;font-weight:800;color:#7D2E4C;">บันทึกรายรับ - รายจ่าย (รวมเงินสดและธนาคาร)</h2>
+                  <div style="font-size:12px;color:var(--muted);">${esc(t.settings.templeName)} • ประจำเดือน ${esc(t.settings.month)} พ.ศ. ${esc(t.settings.year)}</div>
+                </div>
+                <button type="button" class="btn btn-primary" id="entry-open-tx">${svgIcon('plus', 15)} บันทึกรายรับ - รายจ่าย</button>
+              </div>
+            </div>
+            <div class="card">
+              <div style="font-size:14px;font-weight:700;margin-bottom:10px;">รายการบันทึกทั้งหมดประจำเดือน (${allTx.length} รายการ)</div>
+              ${allTx.length === 0 ? '<div class="text-center" style="padding:36px;color:var(--muted);">ยังไม่มีรายการบันทึกในเดือนนี้</div>' : `
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th class="text-center">วันที่</th><th>บัญชี</th><th>รายละเอียด</th><th class="text-center">ใบเสร็จ</th><th class="text-right">จำนวนเงิน</th><th class="text-center">จัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${allTx.map((tx) => `
+                        <tr>
+                          <td class="text-center tabular">${esc(tx.day)} ${esc(THAI_MONTH_ABBR[tx.month] || monthAbbr)} ${esc(tx.year || t.settings.year)}</td>
+                          <td class="font-bold tabular">${esc(tx.sourceLabel)} • <span style="color:${tx.type === 'expense' ? '#e11d48' : '#047857'};">${tx.type === 'expense' ? 'รายจ่าย' : 'รายรับ'}</span></td>
+                          <td>${esc(tx.desc)}</td>
+                          <td class="text-center">${tx.receipt?.trim() ? esc(tx.receipt) : '-'}</td>
+                          <td class="text-right tabular font-bold" style="color:${tx.type === 'expense' ? '#e11d48' : '#047857'};">${tx.type === 'expense' ? '-' : '+'}${formatMoney(tx.amount)}</td>
+                          <td class="text-center tabular">
+                            <button type="button" class="btn btn-amber btn-xs tx-edit-btn" data-src="${esc(tx.source)}" data-bank="${esc(tx.bankId)}" data-id="${esc(tx.id)}">${svgIcon('pencil', 12)}</button>
+                            <button type="button" class="btn btn-xs tx-del-btn" style="color:#e11d48;" data-src="${esc(tx.source)}" data-bank="${esc(tx.bankId)}" data-id="${esc(tx.id)}">${svgIcon('trash', 12)}</button>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+            </div>
+          `;
+        } else if (state.activeTab === 'cash') {
+          mainHtml = renderLedgerSheet(true);
+        } else if (state.activeTab === 'bank') {
+          mainHtml = renderLedgerSheet(false);
+        } else if (state.activeTab === 'report') {
+          mainHtml = renderReportSheet(cashLedger, bankLedgers, grandTotal, daysInMonth);
+        } else if (state.activeTab === 'backup') {
+          const backups = t.backups || [];
+          mainHtml = `
+            <div class="grid-2">
+              <form class="card" id="form-supabase">
+                <h2 style="margin:0 0 4px;font-size:18px;font-weight:800;color:#7D2E4C;">ตั้งค่าฐานข้อมูลกลาง (Supabase)</h2>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">ข้อมูลการเชื่อมต่อของ ${esc(t.settings.templeName)}</div>
+                <div class="field"><label>Supabase Project URL</label><input type="text" id="sb-url" value="${esc(state.supabaseDraft.url)}" placeholder="https://xxxx.supabase.co" /></div>
+                <div class="field"><label>Anon / Publishable Key</label><input type="password" id="sb-key" value="${esc(state.supabaseDraft.anonKey)}" placeholder="eyJ..." /></div>
+                <div class="field"><label>Storage Bucket สำหรับไฟล์สำรองรายเดือน</label><input type="text" id="sb-bucket" value="${esc(state.supabaseDraft.bucket)}" placeholder="temple-backups" /></div>
+                <div class="gap-sm">
+                  <button type="submit" class="btn btn-primary">บันทึกการตั้งค่า Supabase</button>
+                  <button type="button" class="btn btn-dark" id="btn-export-json">${svgIcon('download', 14)} ดาวน์โหลดไฟล์สำรอง (.json)</button>
+                  <label class="btn btn-sm" style="cursor:pointer;">${svgIcon('restore', 14)} นำเข้าไฟล์สำรอง (.json)<input type="file" id="btn-import-json" accept="application/json" style="display:none;" /></label>
+                </div>
+              </form>
+              <div class="card">
+                <div class="row-flex" style="margin-bottom:12px;">
+                  <div>
+                    <h2 style="margin:0;font-size:18px;font-weight:800;color:#7D2E4C;">สำรองข้อมูลรายเดือน (Snapshots)</h2>
+                    <div style="font-size:12px;color:var(--muted);">สร้างจุดบันทึกประจำเดือนพร้อม SHA-256</div>
+                  </div>
+                  <button type="button" class="btn btn-success btn-sm" id="btn-create-snapshot">${svgIcon('plus', 13)} สำรองเดือนนี้</button>
+                </div>
+                ${backups.length === 0 ? '<div class="text-center" style="padding:36px;color:var(--muted);">ยังไม่มี Snapshot สำรองข้อมูลรายเดือน</div>' : backups.map((bk) => `
+                  <div class="row-flex" style="padding:12px;border-radius:14px;border:1px solid var(--border);background:var(--surface-alt);margin-bottom:8px;">
+                    <div style="font-size:12px;">
+                      <div class="font-bold" style="font-size:14px;color:#7D2E4C;">${esc(bk.month)} พ.ศ. ${esc(bk.year)} • ${esc(bk.backupType)}</div>
+                      <div>ยอดรวม: <strong>${formatMoney(bk.summary?.grandTotal || 0)} บาท</strong> • ${esc(bk.createdAt)}</div>
+                      <div style="font-family:monospace;font-size:11px;opacity:0.75;">SHA-256: ${esc(String(bk.checksum || '').slice(0, 16))}…</div>
+                    </div>
+                    <div class="gap-sm">
+                      <button type="button" class="btn btn-sm bk-restore" data-id="${esc(bk.id)}">${svgIcon('restore', 13)} กู้คืน</button>
+                      <button type="button" class="btn btn-sm bk-del" style="color:#e11d48;" data-id="${esc(bk.id)}">${svgIcon('trash', 13)}</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        } else if (state.activeTab === 'settings') {
+          mainHtml = `
+            <div class="card">
+              <div class="row-flex" style="border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:16px;">
+                <div>
+                  <h2 style="margin:0;font-size:18px;font-weight:800;">จัดการหลายวัดและตั้งค่าข้อมูล</h2>
+                  <div style="font-size:12px;color:var(--muted);">ปัจจุบันมีทั้งหมด ${state.store.temples.length} วัด (กำลังแก้ไข: ${esc(t.settings.templeName)})</div>
+                </div>
+                <div class="gap-sm">
+                  <button type="button" class="btn btn-sm" id="btn-open-year-settings">${svgIcon('plus', 13)} เพิ่ม พ.ศ.</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-open-temple-settings">${svgIcon('plus', 13)} เพิ่มวัดใหม่</button>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field"><label>ชื่อวัด</label><input type="text" class="set-field" data-k="templeName" value="${esc(t.settings.templeName)}" /></div>
+                <div class="field"><label>ที่อยู่วัด</label><input type="text" class="set-field" data-k="templeAddress" value="${esc(t.settings.templeAddress)}" /></div>
+                <div class="field"><label>ชื่อผู้จัดทำบัญชี</label><input type="text" class="set-field" data-k="preparerName" value="${esc(t.settings.preparerName)}" /></div>
+                <div class="field"><label>ตำแหน่งผู้จัดทำบัญชี</label><input type="text" class="set-field" data-k="preparerRole" value="${esc(t.settings.preparerRole)}" /></div>
+                <div class="field"><label>ชื่อเจ้าอาวาส / ผู้รับรอง</label><input type="text" class="set-field" data-k="abbotName" value="${esc(t.settings.abbotName)}" /></div>
+                <div class="field"><label>ตำแหน่งผู้รับรอง</label><input type="text" class="set-field" data-k="abbotRole" value="${esc(t.settings.abbotRole)}" /></div>
+              </div>
+              <div style="border-top:1px solid var(--border);padding-top:16px;margin-top:12px;">
+                <div class="row-flex" style="margin-bottom:10px;">
+                  <div>
+                    <h3 style="margin:0;font-size:15px;font-weight:800;color:#8E3B5B;">บัญชีเงินฝากธนาคารของวัด (${t.banks.length} บัญชี)</h3>
+                    <div style="font-size:12px;color:var(--muted);">เพิ่ม แก้ไข หรือลบบัญชีธนาคารที่ใช้ในแบบที่ 2 และแบบที่ 3</div>
+                  </div>
+                  <button type="button" class="btn btn-soft-rose btn-sm" id="btn-add-bank-settings">${svgIcon('plus', 13)} เพิ่มบัญชีธนาคาร</button>
+                </div>
+                ${t.banks.map((b, i) => `
+                  <div class="row-flex" style="padding:10px 14px;border-radius:14px;border:1px solid var(--border);background:var(--surface-alt);margin-bottom:8px;">
+                    <div style="font-size:13px;"><strong style="color:#7D2E4C;">2.${i + 1} ธนาคาร${esc(b.name)}</strong> • ชื่อบัญชี: <strong>${esc(b.accountName || t.settings.templeName)}</strong> สาขา${esc(b.branch)} <span style="opacity:0.75;">(${esc(b.accountNo)})</span></div>
+                    <div class="gap-sm">
+                      <button type="button" class="btn btn-amber btn-xs bank-edit-btn" data-id="${esc(b.id)}">${svgIcon('pencil', 12)} แก้ไข</button>
+                      ${t.banks.length > 1 ? `<button type="button" class="btn btn-xs bank-del-btn" style="color:#e11d48;" data-id="${esc(b.id)}">${svgIcon('trash', 12)} ลบบัญชี</button>` : ''}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        document.getElementById('app').innerHTML = `
+          <header class="app-header no-print">
+            <div class="container">
+              <div class="header-top">
+                <div class="brand">
+                  <div class="brand-icon">${svgIcon('landmark', 24)}</div>
+                  <div>
+                    <h1 class="brand-title">ระบบบัญชีรายรับ-รายจ่ายวัด</h1>
+                    <div class="meta-bar">
+                      <span class="pill-select">
+                        <select id="hdr-temple">
+                          ${state.store.temples.map((tm) => `<option value="${esc(tm.id)}" ${tm.id === t.id ? 'selected' : ''}>${esc(tm.settings.templeName)}</option>`).join('')}
+                        </select>
+                      </span>
+                      <button type="button" class="btn btn-primary btn-xs" style="border-radius:999px;" id="hdr-add-temple">+ เพิ่มวัด</button>
+                      <span>• ประจำเดือน</span>
+                      <span class="pill-select">
+                        <select id="hdr-month">
+                          ${THAI_MONTHS.map((mo) => `<option value="${mo}" ${t.settings.month === mo ? 'selected' : ''}>${mo}</option>`).join('')}
+                        </select>
+                      </span>
+                      <span class="pill-box">
+                        ${svgIcon('calendar', 12)}
+                        <select id="hdr-year">
+                          ${years.map((y) => `<option value="${y}" ${String(t.settings.year) === String(y) ? 'selected' : ''}>พ.ศ. ${y}</option>`).join('')}
+                        </select>
+                        <button type="button" id="hdr-add-year" style="border:none;background:#fce7f3;color:#7D2E4C;border-radius:999px;width:16px;height:16px;font-weight:800;cursor:pointer;line-height:1;">+</button>
+                      </span>
+                      <span class="period-badge ${periodClosed ? 'closed' : 'open'}">${periodClosed ? 'ปิดงวดแล้ว' : 'เปิดงวดอยู่'}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="header-actions">
+                  <span class="sync-badge">${svgIcon('cloud', 14)} บันทึกอัตโนมัติในเครื่อง</span>
+                  <button type="button" class="btn btn-amber btn-sm" id="hdr-close-period" title="ยกยอดคงเหลือไป ${nextMeta.month} พ.ศ. ${nextMeta.year}">ปิดงวดและยกยอดไปเดือนถัดไป</button>
+                  <button type="button" class="btn btn-sm" id="hdr-toggle-lock">${periodClosed ? 'ปลดล็อกงวด' : 'ล็อกงวด'}</button>
+                  ${state.activeTab === 'bank' && (t.banks || []).length > 0 ? `<button type="button" class="btn btn-primary btn-sm" id="hdr-print-all-banks">${svgIcon('printer', 14)} พิมพ์แบบที่ 2 ทุกบัญชี</button>` : ''}
+                  ${['cash', 'report'].includes(state.activeTab) ? `<button type="button" class="btn btn-dark btn-sm" id="hdr-print">${svgIcon('printer', 14)} พิมพ์แบบฟอร์มนี้</button>` : ''}
+                  <button type="button" class="btn btn-sm" id="hdr-theme" title="สลับโหมดสี">${svgIcon(state.darkMode ? 'sun' : 'moon', 15)}</button>
+                </div>
+              </div>
+              <nav class="nav-tabs">
+                ${navItems.map((n) => `<button type="button" class="nav-btn ${state.activeTab === n.id ? 'active' : ''}" data-tab="${n.id}">${svgIcon(n.icon, 15)} ${n.label}</button>`).join('')}
+              </nav>
+            </div>
+          </header>
+          <main class="container" style="padding-top:22px;padding-bottom:44px;flex:1;">${mainHtml}</main>
+          <div id="print-bank-all-root" class="print-bank-all-container" aria-hidden="true"></div>
+          ${renderModals()}
+          ${state.toast ? `<div class="toast no-print">${svgIcon('check', 16)} <span>${esc(state.toast)}</span></div>` : ''}
+        `;
+
+        bindEvents();
+      }
+
+      function printAllBankAccounts() {
+        const t = getTemple();
+        const banks = t.banks || [];
+        if (banks.length === 0) {
+          showToast('ยังไม่มีบัญชีธนาคารในระบบ');
+          return;
+        }
+        const root = document.getElementById('print-bank-all-root');
+        const main = document.querySelector('main.container');
+        if (!root) return;
+
+        root.innerHTML = banks
+          .map((bank) => `<div class="print-bank-all-sheet">${renderLedgerSheet(false, bank, true)}</div>`)
+          .join('');
+
+        root.style.display = 'block';
+        if (main) main.classList.add('no-print');
+
+        const cleanup = () => {
+          root.innerHTML = '';
+          root.style.display = '';
+          if (main) main.classList.remove('no-print');
+          window.removeEventListener('afterprint', cleanup);
+        };
+
+        window.addEventListener('afterprint', cleanup);
+        window.print();
+        window.setTimeout(cleanup, 1000);
+      }
+
+      function bindEvents() {
+        const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+
+        on('hdr-temple', 'change', (e) => { state.store.activeTempleId = e.target.value; saveStore(); render(); });
+        on('hdr-add-temple', 'click', () => { state.modals.templeOpen = true; render(); });
+        on('hdr-month', 'change', (e) => switchPeriod(e.target.value, getTemple().settings.year));
+        on('hdr-year', 'change', (e) => switchPeriod(getTemple().settings.month, e.target.value));
+        on('hdr-add-year', 'click', () => { state.modals.yearOpen = true; render(); });
+        on('hdr-close-period', 'click', closeAndCarryForwardCurrentPeriod);
+        on('hdr-toggle-lock', 'click', togglePeriodLock);
+        on('hdr-print-all-banks', 'click', printAllBankAccounts);
+        on('hdr-print', 'click', () => window.print());
+        on('hdr-theme', 'click', () => { state.darkMode = !state.darkMode; render(); });
+
+        document.querySelectorAll('.nav-btn').forEach((btn) => {
+          btn.addEventListener('click', () => { state.activeTab = btn.dataset.tab; render(); });
+        });
+
+        on('hero-open-tx', 'click', () => openTxModal('cash_income'));
+        on('entry-open-tx', 'click', () => openTxModal('cash_income'));
+        on('btn-open-tx-sheet', 'click', () => {
+          const t = getTemple();
+          openTxModal(state.activeTab === 'cash' ? 'cash_income' : 'bank_income', state.activeTab === 'cash' ? '' : t.selectedBankId);
+        });
+
+        on('bank-selector', 'change', (e) => updateTemple((p) => ({ ...p, selectedBankId: e.target.value })));
+        on('btn-edit-bank-toolbar', 'click', () => {
+          const t = getTemple();
+          const b = t.banks.find((x) => x.id === t.selectedBankId) || t.banks[0];
+          openBankModal(b);
+        });
+        on('btn-add-bank-toolbar', 'click', () => openBankModal(null));
+        on('btn-add-bank-settings', 'click', () => openBankModal(null));
+        on('btn-del-bank-toolbar', 'click', () => {
+          const t = getTemple();
+          const b = t.banks.find((x) => x.id === t.selectedBankId) || t.banks[0];
+          if (b) deleteBank(b.id);
+        });
+
+        on('carry-input', 'change', (e) => {
+          if (isCurrentPeriodClosed()) {
+            showToast('งวดเดือนนี้ถูกปิดงวดแล้ว กรุณาปลดล็อกก่อนแก้ยอดยกมา');
+            render();
+            return;
+          }
+          const val = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
+          const t = getTemple();
+          if (state.activeTab === 'cash') {
+            updateTemple((p) => ({ ...p, cash: { ...p.cash, carryForward: val } }));
+          } else {
+            updateTemple((p) => ({ ...p, banks: p.banks.map((b) => (b.id === t.selectedBankId ? { ...b, carryForward: val } : b)) }));
+          }
+        });
+
+        document.querySelectorAll('.tx-edit-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (isCurrentPeriodClosed()) {
+              showToast('งวดเดือนนี้ถูกปิดงวดแล้ว กรุณาปลดล็อกก่อนแก้ไขรายการ');
+              return;
+            }
+            const t = getTemple();
+            const src = btn.dataset.src;
+            const bankId = btn.dataset.bank;
+            const id = btn.dataset.id;
+            const found = src === 'cash'
+              ? t.cash.items.find((x) => x.id === id)
+              : t.banks.find((b) => b.id === bankId)?.items.find((x) => x.id === id);
+            if (found) openTxModal(src === 'cash' ? 'cash_income' : 'bank_income', bankId, { ...found, source: src, bankId });
+          });
+        });
+
+        document.querySelectorAll('.tx-del-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (isCurrentPeriodClosed()) {
+              showToast('งวดเดือนนี้ถูกปิดงวดแล้ว กรุณาปลดล็อกก่อนลบรายการ');
+              return;
+            }
+            const t = getTemple();
+            const src = btn.dataset.src;
+            const bankId = btn.dataset.bank;
+            const id = btn.dataset.id;
+            const found = src === 'cash'
+              ? t.cash.items.find((x) => x.id === id)
+              : t.banks.find((b) => b.id === bankId)?.items.find((x) => x.id === id);
+            if (found) openTxModal(src === 'cash' ? 'cash_income' : 'bank_income', bankId, { ...found, source: src, bankId });
+          });
+        });
+
+        document.querySelectorAll('.tx-del-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const t = getTemple();
+            const src = btn.dataset.src;
+            const bankId = btn.dataset.bank;
+            const id = btn.dataset.id;
+            const found = src === 'cash'
+              ? t.cash.items.find((x) => x.id === id)
+              : t.banks.find((b) => b.id === bankId)?.items.find((x) => x.id === id);
+            if (!found) return;
+            state.modals.confirm = {
+              title: 'ยืนยันการลบรายการบัญชี',
+              message: `ต้องการลบรายการ "${found.desc}" จำนวน ${formatMoney(found.amount)} บาท ใช่หรือไม่?`,
+              confirmLabel: 'ยืนยันลบรายการ',
+              tone: 'danger',
+              onConfirm: () => {
+                updateTemple((p) => ({
+                  ...p,
+                  cash: src === 'cash' ? { ...p.cash, items: p.cash.items.filter((x) => x.id !== id) } : p.cash,
+                  banks: src === 'bank' ? p.banks.map((b) => (b.id === bankId ? { ...b, items: b.items.filter((x) => x.id !== id) } : b)) : p.banks
+                }));
+                showToast('ลบรายการเรียบร้อยแล้ว');
+              }
+            };
+            render();
+          });
+        });
+
+        document.querySelectorAll('.bank-edit-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const b = getTemple().banks.find((x) => x.id === btn.dataset.id);
+            if (b) openBankModal(b);
+          });
+        });
+        document.querySelectorAll('.bank-del-btn').forEach((btn) => btn.addEventListener('click', () => deleteBank(btn.dataset.id)));
+
+        document.querySelectorAll('.set-field').forEach((inp) => {
+          inp.addEventListener('change', (e) => {
+            const k = e.target.dataset.k;
+            updateTemple((p) => ({ ...p, settings: { ...p.settings, [k]: e.target.value } }));
+          });
+        });
+        on('btn-open-year-settings', 'click', () => { state.modals.yearOpen = true; render(); });
+        on('btn-open-temple-settings', 'click', () => { state.modals.templeOpen = true; render(); });
+
+        on('form-supabase', 'submit', (e) => {
+          e.preventDefault();
+          const url = document.getElementById('sb-url').value.trim();
+          const anonKey = document.getElementById('sb-key').value.trim();
+          const bucket = document.getElementById('sb-bucket').value.trim() || 'temple-backups';
+          state.supabaseDraft = { url, anonKey, bucket, templeId: getTemple().id };
+          updateTemple((p) => ({ ...p, supabase: { url, anonKey, bucket } }));
+          showToast('บันทึกการตั้งค่า Supabase สำหรับวัดนี้เรียบร้อยแล้ว');
+        });
+
+        on('btn-export-json', 'click', () => {
+          const t = getTemple();
+          const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), temple: t }, null, 2)], { type: 'application/json' });
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${t.settings.templeName}-backup-${t.settings.year}-${t.settings.month}.json`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.URL.revokeObjectURL(url);
+          showToast('ดาวน์โหลดไฟล์สำรอง (.json) เรียบร้อยแล้ว');
+        });
+
+        on('btn-import-json', 'change', (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || '{}'));
+              const incomingTemple = parsed.temple || parsed;
+              if (!incomingTemple || !incomingTemple.settings) {
+                showToast('ไฟล์สำรอง JSON ไม่ถูกต้อง');
+                return;
+              }
+              const normalized = normalizeTemplePeriods({
+                ...incomingTemple,
+                id: getTemple().id
+              });
+              state.modals.confirm = {
+                title: 'ยืนยันการนำเข้าไฟล์สำรอง (.json)',
+                message: `ต้องการนำเข้าข้อมูลของ ${normalized.settings.templeName} (รวมทุกงวดเดือนที่อยู่ในไฟล์) ทับข้อมูลปัจจุบันของวัดนี้หรือไม่?`,
+                confirmLabel: 'ยืนยันนำเข้า',
+                tone: 'danger',
+                onConfirm: () => {
+                  const idx = state.store.temples.findIndex((x) => x.id === getTemple().id);
+                  if (idx >= 0) state.store.temples[idx] = normalized;
+                  saveStore();
+                  showToast('นำเข้าข้อมูลสำรอง (.json) เรียบร้อยแล้ว');
+                  render();
+                }
+              };
+              render();
+            } catch {
+              showToast('ไม่สามารถอ่านไฟล์สำรอง JSON ได้');
+            }
+          };
+          reader.readAsText(file);
+        });
+
+        document.querySelectorAll('.bk-restore').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const bk = (getTemple().backups || []).find((x) => x.id === btn.dataset.id);
+            if (!bk?.snapshot) return;
+            state.modals.confirm = {
+              title: 'ยืนยันการกู้คืนข้อมูลรายเดือน',
+              message: `ต้องการกู้คืนข้อมูล ${bk.month} พ.ศ. ${bk.year} ทับข้อมูลปัจจุบันหรือไม่?`,
+              confirmLabel: 'ยืนยันกู้คืน',
+              tone: 'danger',
+              onConfirm: () => {
+                updateTemple((p) => ({
+                  ...p,
+                  settings: { ...p.settings, month: bk.snapshot.settings?.month || p.settings.month, year: bk.snapshot.settings?.year || p.settings.year },
+                  cash: JSON.parse(JSON.stringify(bk.snapshot.cash || p.cash)),
+                  banks: JSON.parse(JSON.stringify(bk.snapshot.banks || p.banks)),
+                  selectedBankId: bk.snapshot.selectedBankId || p.selectedBankId
+                }));
+                showToast(`กู้คืนข้อมูล ${bk.month} พ.ศ. ${bk.year} เรียบร้อยแล้ว`);
+              }
+            };
+            render();
+          });
+        });
+
+        document.querySelectorAll('.bk-del').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            updateTemple((p) => ({ ...p, backups: (p.backups || []).filter((x) => x.id !== btn.dataset.id) }));
+            showToast('ลบประวัติ Snapshot แล้ว');
+          });
+        });
+
+        // Modal TX events
+        const closeTx = () => { state.modals.txOpen = false; state.modals.editingTx = null; render(); };
+        on('close-tx', 'click', closeTx);
+        on('cancel-tx', 'click', closeTx);
+        const syncTxForm = () => {
+          const cat = document.getElementById('tx-category')?.value || state.modals.txForm.category;
+          const bankId = document.getElementById('tx-bank')?.value ?? state.modals.txForm.bankId;
+          const day = Number(document.getElementById('tx-day')?.value || state.modals.txForm.day);
+          const month = document.getElementById('tx-month')?.value || state.modals.txForm.month;
+          const year = document.getElementById('tx-year')?.value || state.modals.txForm.year;
+          const desc = document.getElementById('tx-desc')?.value ?? state.modals.txForm.desc;
+          const receipt = document.getElementById('tx-receipt')?.value ?? state.modals.txForm.receipt;
+          const amount = document.getElementById('tx-amount')?.value ?? state.modals.txForm.amount;
+          state.modals.txForm = { category: cat, bankId, day, month, year, desc, receipt, amount };
+        };
+        ['tx-category', 'tx-month', 'tx-year'].forEach((id) => on(id, 'change', () => { syncTxForm(); render(); }));
+        on('form-tx', 'submit', (e) => {
+          e.preventDefault();
+          syncTxForm();
+          const f = state.modals.txForm;
+          const amount = parseFloat(f.amount);
+          if (!f.desc.trim() || Number.isNaN(amount) || amount <= 0) return;
+          const editing = state.modals.editingTx;
+          state.modals.confirm = {
+            title: editing ? 'ยืนยันการแก้ไขรายการบัญชี' : 'ยืนยันการบันทึกรายการบัญชี',
+            message: `${editing ? 'ต้องการบันทึกการแก้ไข' : 'ต้องการลงบัญชี'} "${f.desc.trim()}" จำนวน ${formatMoney(amount)} บาท วันที่ ${f.day} ${f.month} พ.ศ. ${f.year} หรือไม่?`,
+            confirmLabel: editing ? 'ยืนยันแก้ไข' : 'ยืนยันลงบัญชี',
+            tone: 'primary',
+            onConfirm: () => {
+              updateTemple((p) => {
+                let nextCash = [...p.cash.items];
+                let nextBanks = p.banks.map((b) => ({ ...b, items: [...b.items] }));
+                const targetBankId = f.bankId || p.selectedBankId || nextBanks[0]?.id || '';
+                const bankIdx = nextBanks.findIndex((b) => b.id === targetBankId);
+                if (editing) {
+                  if (editing.source === 'cash') nextCash = nextCash.filter((x) => x.id !== editing.id);
+                  else nextBanks = nextBanks.map((b) => (b.id === editing.bankId ? { ...b, items: b.items.filter((x) => x.id !== editing.id) } : b));
+                  const updated = { id: editing.id, type: f.category.endsWith('expense') ? 'expense' : 'income', day: f.day, month: f.month, year: f.year, desc: f.desc.trim(), receipt: f.receipt.trim(), amount };
+                  if (f.category.startsWith('cash_')) nextCash.push(updated);
+                  else if (bankIdx >= 0) nextBanks[bankIdx].items.push(updated);
+                  return { ...p, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
+                }
+                const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                if (f.category === 'cash_income') nextCash.push({ id, type: 'income', day: f.day, month: f.month, year: f.year, desc: f.desc.trim(), receipt: f.receipt.trim(), amount });
+                else if (f.category === 'cash_expense') nextCash.push({ id, type: 'expense', day: f.day, month: f.month, year: f.year, desc: f.desc.trim(), receipt: f.receipt.trim(), amount });
+                else if (f.category === 'bank_income' && bankIdx >= 0) nextBanks[bankIdx].items.push({ id, type: 'income', day: f.day, month: f.month, year: f.year, desc: f.desc.trim(), receipt: f.receipt.trim(), amount });
+                else if (f.category === 'bank_expense' && bankIdx >= 0) nextBanks[bankIdx].items.push({ id, type: 'expense', day: f.day, month: f.month, year: f.year, desc: f.desc.trim(), receipt: f.receipt.trim(), amount });
+                else if (f.category === 'deposit_to_bank') {
+                  nextCash.push({ id: `${id}-out`, type: 'expense', day: f.day, month: f.month, year: f.year, desc: `นำเงินสดฝากธนาคาร (${f.desc.trim()})`, receipt: f.receipt.trim(), amount });
+                  if (bankIdx >= 0) nextBanks[bankIdx].items.push({ id: `${id}-in`, type: 'income', day: f.day, month: f.month, year: f.year, desc: `รับฝากเงินสดจากวัด (${f.desc.trim()})`, receipt: f.receipt.trim(), amount });
+                } else if (f.category === 'withdraw_from_bank') {
+                  if (bankIdx >= 0) nextBanks[bankIdx].items.push({ id: `${id}-out`, type: 'expense', day: f.day, month: f.month, year: f.year, desc: `ถอนเงินจากธนาคาร (${f.desc.trim()})`, receipt: f.receipt.trim(), amount });
+                  nextCash.push({ id: `${id}-in`, type: 'income', day: f.day, month: f.month, year: f.year, desc: `รับเงินสดจากการถอนธนาคาร (${f.desc.trim()})`, receipt: f.receipt.trim(), amount });
+                }
+                return { ...p, settings: { ...p.settings, month: f.month, year: f.year }, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
+              });
+              state.modals.txOpen = false;
+              state.modals.editingTx = null;
+              showToast(editing ? 'แก้ไขรายการเรียบร้อยแล้ว' : 'บันทึกรายการเรียบร้อยแล้ว');
+            }
+          };
+          render();
+        });
+
+        // Modal Bank events
+        const closeBank = () => { state.modals.bankOpen = false; state.modals.editingBankId = null; render(); };
+        on('close-bank', 'click', closeBank);
+        on('cancel-bank', 'click', closeBank);
+        on('bank-name', 'change', (e) => {
+          state.modals.bankForm = {
+            name: e.target.value,
+            customName: document.getElementById('bank-custom')?.value || '',
+            accountName: document.getElementById('bank-account-name')?.value || '',
+            branch: document.getElementById('bank-branch')?.value || '',
+            accountNo: document.getElementById('bank-account')?.value || '',
+            carryForward: document.getElementById('bank-carry')?.value || 0
+          };
+          render();
+        });
+        on('form-bank', 'submit', (e) => {
+          e.preventDefault();
+          const t = getTemple();
+          const nameSel = document.getElementById('bank-name').value;
+          const bankName = nameSel === 'อื่นๆ' ? document.getElementById('bank-custom').value.trim() : nameSel;
+          const accountName = document.getElementById('bank-account-name').value.trim() || t.settings.templeName;
+          const accountNo = document.getElementById('bank-account').value.trim();
+          const branch = document.getElementById('bank-branch').value.trim() || '-';
+          const carryForward = parseFloat(document.getElementById('bank-carry').value) || 0;
+          if (!bankName || !accountNo) return;
+          const editId = state.modals.editingBankId;
+          if (editId) {
+            state.modals.confirm = {
+              title: 'ยืนยันการแก้ไขบัญชีธนาคาร',
+              message: `ต้องการบันทึกการแก้ไขเป็น ธ.${bankName} ชื่อบัญชี "${accountName}" สาขา${branch} (${accountNo}) ยอดยกมา ${formatMoney(carryForward)} บาท ใช่หรือไม่?`,
+              confirmLabel: 'ยืนยันแก้ไขบัญชี',
+              tone: 'primary',
+              onConfirm: () => {
+                updateTemple((p) => ({ ...p, banks: p.banks.map((b) => (b.id === editId ? { ...b, name: bankName, accountName, branch, accountNo, carryForward } : b)) }));
+                state.modals.bankOpen = false;
+                state.modals.editingBankId = null;
+                showToast('แก้ไขบัญชีธนาคารเรียบร้อยแล้ว');
+              }
+            };
+            render();
+            return;
+          }
+          const newId = `bank-${Date.now()}`;
+          updateTemple((p) => ({ ...p, selectedBankId: newId, banks: [...p.banks, { id: newId, name: bankName, accountName, branch, accountNo, carryForward, items: [] }] }));
+          state.modals.bankOpen = false;
+          showToast('เพิ่มบัญชีธนาคารเรียบร้อยแล้ว');
+        });
+
+        // Modal Temple & Year
+        const closeTemple = () => { state.modals.templeOpen = false; render(); };
+        on('close-temple', 'click', closeTemple);
+        on('cancel-temple', 'click', closeTemple);
+        on('form-temple', 'submit', (e) => {
+          e.preventDefault();
+          const name = document.getElementById('temple-name').value.trim();
+          const address = document.getElementById('temple-address').value.trim() || 'ตำบลจารพัต อำเภอศีขรภูมิ จังหวัดสุรินทร์';
+          if (!name) return;
+          const newId = `temple-${Date.now()}`;
+          state.store.temples.push(createTempleData(newId, name, address));
+          state.store.activeTempleId = newId;
+          state.modals.templeOpen = false;
+          saveStore();
+          showToast(`เพิ่ม ${name} เรียบร้อยแล้ว`);
+        });
+
+        const closeYear = () => { state.modals.yearOpen = false; render(); };
+        on('close-year', 'click', closeYear);
+        on('cancel-year', 'click', closeYear);
+        on('form-year', 'submit', (e) => {
+          e.preventDefault();
+          const yr = document.getElementById('year-value').value.trim();
+          if (!yr) return;
+          updateTemple((p) => ({ ...p, years: Array.from(new Set([...(p.years || []), yr])), settings: { ...p.settings, year: yr } }));
+          state.modals.yearOpen = false;
+          showToast(`เพิ่มปี พ.ศ. ${yr} เรียบร้อยแล้ว`);
+        });
+
+        const closeConfirm = () => { state.modals.confirm = null; render(); };
+        on('close-confirm', 'click', closeConfirm);
+        on('cancel-confirm', 'click', closeConfirm);
+        on('ok-confirm', 'click', () => {
+          const fn = state.modals.confirm?.onConfirm;
+          state.modals.confirm = null;
+          if (typeof fn === 'function') fn();
+          render();
+        });
+      }
+
+      function deleteBank(bankId) {
+        const t = getTemple();
+        if ((t.banks || []).length <= 1) { showToast('ต้องมีบัญชีธนาคารอย่างน้อย 1 บัญชี'); return; }
+        const b = t.banks.find((x) => x.id === bankId);
+        state.modals.confirm = {
+          title: 'ยืนยันการลบบัญชีธนาคาร',
+          message: `ต้องการลบบัญชี ธ.${b?.name || ''} (${b?.accountNo || ''}) และรายการทั้งหมดในบัญชีนี้ใช่หรือไม่?`,
+          confirmLabel: 'ยืนยันลบบัญชี',
+          tone: 'danger',
+          onConfirm: () => {
+            updateTemple((p) => {
+              if (p.banks.length <= 1) return p;
+              const nextBanks = p.banks.filter((x) => x.id !== bankId);
+              return { ...p, banks: nextBanks, selectedBankId: p.selectedBankId === bankId ? nextBanks[0].id : p.selectedBankId };
+            });
+            showToast('ลบบัญชีธนาคารเรียบร้อยแล้ว');
+          }
+        };
+        render();
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>

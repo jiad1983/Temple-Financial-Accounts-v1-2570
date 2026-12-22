@@ -1,0 +1,6 @@
+{
+  "name": "ระบบบัญชีรายรับ-รายจ่ายวัด",
+  "description": "เว็บแอปจัดการบัญชีรายรับ-รายจ่ายวัด รองรับมือถือ บันทึกรายการรวดเร็ว พร้อมพิมพ์แบบฟอร์มราชการ แบบที่ 1-3 และสำรองข้อมูลอัตโนมัติ",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
