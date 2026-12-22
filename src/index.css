@@ -308,15 +308,38 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     display: none !important;
   }
 
+  :root,
   html,
-  body {
+  html.dark,
+  body,
+  html.dark body,
+  #root,
+  .print-root {
     margin: 0 !important;
     padding: 0 !important;
+    min-height: 0 !important;
     background: #ffffff !important;
+    background-color: #ffffff !important;
     color: #000000 !important;
+    color-scheme: light !important;
     line-height: 1.12 !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: economy;
+    print-color-adjust: economy;
+  }
+
+  .print-root {
+    display: block !important;
+  }
+
+  .sheet-paper,
+  .sheet-landscape,
+  .sheet-portrait,
+  .sheet-portrait-page,
+  .print-bank-all-container,
+  .print-bank-all-sheet {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
   }
 
   .sheet-paper {
@@ -331,6 +354,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   .sheet-scroll-wrap {
     overflow: visible !important;
     padding: 0 !important;
+    background: #ffffff !important;
   }
 
   .sheet-landscape {
@@ -363,11 +387,15 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     padding: 1px 8px !important;
     font-size: 11.5pt !important;
     margin-bottom: 2px !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
   }
 
   .sheet-header-block {
     margin-bottom: 2px !important;
     line-height: 1.12 !important;
+    color: #000000 !important;
   }
 
   .sheet-header-block h2,
@@ -375,6 +403,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     font-size: 16pt !important;
     line-height: 1.12 !important;
     margin: 0 !important;
+    color: #000000 !important;
   }
 
   .sheet-landscape .sheet-header-line {
@@ -386,6 +415,15 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   table.official-table {
     font-size: 12pt !important;
     line-height: 1.08 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  table.official-table th,
+  table.official-table td {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
   }
 
   table.official-table.print-font-14 {
@@ -460,6 +498,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     padding-top: 0 !important;
     font-size: 12pt !important;
     line-height: 1.12 !important;
+    color: #000000 !important;
   }
 
   .print-bank-all-container {
@@ -483,13 +522,16 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
 
   @page {
     margin: 1cm;
+    background: #ffffff;
   }
   @page ledger_landscape {
     size: A4 landscape;
     margin: 1cm;
+    background: #ffffff;
   }
   @page report_portrait {
     size: A4 portrait;
     margin: 1cm;
+    background: #ffffff;
   }
 }

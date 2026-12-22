@@ -1509,7 +1509,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#faf7f8] text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2] lg:flex-row">
+    <div className="print-root flex min-h-screen flex-col bg-[#faf7f8] text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2] print:min-h-0 print:bg-white print:text-black lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[264px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[#eae0e4] lg:bg-white lg:dark:border-[#2e2228] lg:dark:bg-[#191317]">
         {/* Brand Header */}
@@ -1872,7 +1872,7 @@ export default function App() {
 
         {/* Active View Content */}
         <main
-          className={`mx-auto w-full max-w-6xl flex-1 px-4 pb-4 pt-4 sm:pt-6 lg:px-7 lg:pb-4 ${
+          className={`mx-auto w-full max-w-6xl flex-1 px-4 pb-4 pt-4 print:max-w-none print:bg-white print:p-0 print:text-black sm:pt-6 lg:px-7 lg:pb-4 ${
             printingAllBanks ? 'no-print' : ''
           }`}
         >
@@ -2088,7 +2088,7 @@ export default function App() {
 
       {/* Print-all container for Form 2 (all bank accounts) */}
       <div
-        className="print-bank-all-container"
+        className="print-bank-all-container print:bg-white print:text-black"
         style={printingAllBanks ? { display: 'block' } : undefined}
         aria-hidden={!printingAllBanks}
       >
