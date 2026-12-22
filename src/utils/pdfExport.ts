@@ -38,7 +38,7 @@ function buildPdfPrintStyles(): string {
   return `
     * {
       box-sizing: border-box;
-      font-family: "TH Sarabun New", "Sarabun", "Noto Sans Thai", serif;
+      font-family: "TH SarabunPSK", "TH Sarabun New", "Sarabun", "Noto Sans Thai", serif;
     }
     html, body {
       margin: 0;
@@ -217,7 +217,7 @@ function buildPdfPrintStyles(): string {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 20px;
+      gap: 48px;
       margin-top: 24px;
       text-align: center;
     }
@@ -348,6 +348,30 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 async function getEmbeddedSarabunFontCss(): Promise<string> {
   if (!cachedFontCssPromise) {
     cachedFontCssPromise = (async () => {
+      // 1) Primary: inline genuine bundled TH SarabunPSK (identical on mobile & desktop, works offline)
+      try {
+        const localEntries: Array<{ url: string; weight: number }> = [
+          { url: '/fonts/THSarabunPSK-Regular.ttf', weight: 400 },
+          { url: '/fonts/THSarabunPSK-Bold.ttf', weight: 700 },
+        ];
+        const localBlocks: string[] = [];
+        for (const entry of localEntries) {
+          const res = await fetch(entry.url);
+          if (!res.ok) continue;
+          const buf = await res.arrayBuffer();
+          const dataUri = `data:font/truetype;base64,${arrayBufferToBase64(buf)}`;
+          localBlocks.push(
+            `@font-face { font-family: "TH SarabunPSK"; src: url("${dataUri}") format("truetype"); font-weight: ${entry.weight}; font-style: normal; font-display: block; }`
+          );
+        }
+        if (localBlocks.length === localEntries.length) {
+          return localBlocks.join('\n');
+        }
+      } catch {
+        // Fall through to Google Fonts Sarabun backup
+      }
+
+      // 2) Fallback: inline Google Fonts Sarabun if local font files are unavailable
       try {
         const cssRes = await fetch(
           'https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap',
@@ -394,8 +418,8 @@ async function waitForIframeFonts(doc: Document): Promise<void> {
     (async () => {
       if (doc.fonts) {
         await Promise.allSettled([
-          doc.fonts.load('400 16px "Sarabun"'),
-          doc.fonts.load('700 16px "Sarabun"'),
+          doc.fonts.load('400 16px "TH SarabunPSK"'),
+          doc.fonts.load('700 16px "TH SarabunPSK"'),
         ]);
         await doc.fonts.ready;
       }

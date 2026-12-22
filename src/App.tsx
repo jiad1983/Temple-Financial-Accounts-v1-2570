@@ -87,6 +87,7 @@ import type {
 } from './types/accounting';
 import {
   calculateLedger,
+  cascadeCarryForwardFromPeriod,
   computeSnapshotHash,
   createPeriodRecord,
   createTempleData,
@@ -480,6 +481,7 @@ export default function App() {
       const tIdx = idx >= 0 ? idx : 0;
       const current = normalizeTemplePeriods(prev.temples[tIdx]);
       const rawUpdated = updater(current);
+      const currentKey = getPeriodKey(current.settings.month, current.settings.year);
       const key = getPeriodKey(rawUpdated.settings.month, rawUpdated.settings.year);
       const nextCash = {
         carryForward: Number(rawUpdated.cash?.carryForward || 0),
@@ -492,9 +494,10 @@ export default function App() {
             items: Array.isArray(b.items) ? [...b.items] : [],
           }))
         : [];
+      const bankIds = nextBanks.map((b) => b.id);
       const bankOpenings = nextBanks.map((b) => ({ id: b.id, opening: b.carryForward }));
       const bankItemsMap = Object.fromEntries(nextBanks.map((b) => [b.id, [...b.items]]));
-      const nextPeriods = { ...(rawUpdated.periods || {}) };
+      let nextPeriods = { ...(rawUpdated.periods || {}) };
       const existingPeriod =
         nextPeriods[key] || createPeriodRecord(rawUpdated.settings.month, rawUpdated.settings.year);
 
@@ -508,6 +511,24 @@ export default function App() {
         cashItems: [...nextCash.items],
         bankItems: bankItemsMap,
       };
+
+      // Automatically propagate closing balances forward to later existing periods
+      // when staying on the same period and any balance changed.
+      if (currentKey === key) {
+        const prevCashClosing = calculateLedger(current.cash.carryForward, current.cash.items).balance;
+        const nextCashClosing = calculateLedger(nextCash.carryForward, nextCash.items).balance;
+        const cashChanged = Math.abs(prevCashClosing - nextCashClosing) > 0.001;
+        const bankChanged = nextBanks.some((nb) => {
+          const ob = current.banks.find((b) => b.id === nb.id);
+          if (!ob) return false;
+          const prevBal = calculateLedger(ob.carryForward, ob.items).balance;
+          const nextBal = calculateLedger(nb.carryForward, nb.items).balance;
+          return Math.abs(prevBal - nextBal) > 0.001;
+        });
+        if (cashChanged || bankChanged) {
+          nextPeriods = cascadeCarryForwardFromPeriod(nextPeriods, key, bankIds).periods;
+        }
+      }
 
       const selectedBankId = nextBanks.some((b) => b.id === rawUpdated.selectedBankId)
         ? rawUpdated.selectedBankId
@@ -539,8 +560,34 @@ export default function App() {
         const targetKey = getPeriodKey(nextMonth, nextYear);
         const nextPeriods = { ...p.periods };
         if (!nextPeriods[targetKey]) {
-          const bankOpenings = p.banks.map((b) => ({ id: b.id, opening: 0 }));
-          nextPeriods[targetKey] = createPeriodRecord(nextMonth, nextYear, 0, bankOpenings, [], {}, false);
+          // Seed a brand-new future month from the latest earlier period's closing balances
+          const earlierKeys = Object.keys(nextPeriods)
+            .filter((k) => k < targetKey)
+            .sort();
+          const prevRec = earlierKeys.length > 0 ? nextPeriods[earlierKeys[earlierKeys.length - 1]] : null;
+          const seedCash = prevRec
+            ? Math.round(calculateLedger(prevRec.openingCash, prevRec.cashItems).balance * 100) / 100
+            : 0;
+          const bankOpenings = p.banks.map((b) => ({
+            id: b.id,
+            opening: prevRec
+              ? Math.round(
+                  calculateLedger(
+                    prevRec.openingBanks?.[b.id] ?? 0,
+                    prevRec.bankItems?.[b.id] || []
+                  ).balance * 100
+                ) / 100
+              : 0,
+          }));
+          nextPeriods[targetKey] = createPeriodRecord(
+            nextMonth,
+            nextYear,
+            seedCash,
+            bankOpenings,
+            [],
+            {},
+            false
+          );
         }
         const targetRecord = nextPeriods[targetKey];
         const nextBanks = p.banks.map((b) => ({
@@ -662,11 +709,16 @@ export default function App() {
                   )
                 : p.banks,
           }));
-          showToast('ลบรายการเรียบร้อยแล้ว');
+          const hasLaterPeriod = Object.keys(temple.periods || {}).some((k) => k > activePeriodKey);
+          showToast(
+            hasLaterPeriod
+              ? 'ลบรายการเรียบร้อยแล้ว (อัปเดตยอดยกมาเดือนถัดไปแล้ว)'
+              : 'ลบรายการเรียบร้อยแล้ว'
+          );
         },
       });
     },
-    [periodClosed, showToast, updateActiveTemple]
+    [periodClosed, showToast, updateActiveTemple, temple.periods, activePeriodKey]
   );
 
   const handleSubmitTx = useCallback(
@@ -854,13 +906,19 @@ export default function App() {
           bankItems: Object.fromEntries(targetBanks.map((b) => [b.id, [...b.items]])),
         };
 
+        const cascadedPeriods = cascadeCarryForwardFromPeriod(
+          nextPeriods,
+          targetKey,
+          targetBanks.map((b) => b.id)
+        ).periods;
+
         return {
           ...p,
           years: Array.from(new Set([...(p.years || []), String(payload.year)])),
           settings: { ...p.settings, month: payload.month, year: String(payload.year) },
           cash: { carryForward: Number(targetRec.openingCash ?? 0), items: targetCashItems },
           banks: targetBanks,
-          periods: nextPeriods,
+          periods: cascadedPeriods,
         };
       });
 
@@ -868,9 +926,16 @@ export default function App() {
         setTxOpen(false);
         setTxEditing(null);
       }
-      showToast(editing ? 'แก้ไขรายการเรียบร้อยแล้ว' : `บันทึก "${payload.desc}" ${formatMoney(payload.amount)} บาทแล้ว`);
+      const targetPeriodKey = getPeriodKey(payload.month, payload.year);
+      const hasLaterPeriod = Object.keys(temple.periods || {}).some((k) => k > targetPeriodKey);
+      const suffix = hasLaterPeriod ? ' (อัปเดตยอดยกมาเดือนถัดไปแล้ว)' : '';
+      showToast(
+        (editing
+          ? 'แก้ไขรายการเรียบร้อยแล้ว'
+          : `บันทึก "${payload.desc}" ${formatMoney(payload.amount)} บาทแล้ว`) + suffix
+      );
     },
-    [txEditing, updateActiveTemple, showToast]
+    [txEditing, temple.periods, updateActiveTemple, showToast]
   );
 
   const handleCloseAndCarryForward = useCallback(() => {
@@ -885,7 +950,7 @@ export default function App() {
     setConfirmState({
       title: 'ปิดงวดและยกยอดไปเดือนถัดไป',
       message: alreadyExists
-        ? `งวด ${nextMeta.month} พ.ศ. ${nextMeta.year} มีอยู่แล้ว ระบบจะไม่เขียนทับข้อมูลเดิม แต่จะทำเครื่องหมายปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} (ยอดรวม ${formatMoney(grandTotal)} บาท) ใช่หรือไม่?`
+        ? `งวด ${nextMeta.month} พ.ศ. ${nextMeta.year} มีอยู่แล้ว ระบบจะเก็บรายการเดิมไว้ อัปเดตยอดยกมาให้ตรงกับยอดคงเหลือ ${formatMoney(grandTotal)} บาท และทำเครื่องหมายปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} ใช่หรือไม่?`
         : `ยืนยันปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} และยกยอดคงเหลือ (เงินสด ${formatMoney(cashLedger.balance)} บาท + ธนาคาร ${formatMoney(totalBankBalance)} บาท = ${formatMoney(grandTotal)} บาท) ไปเป็นยอดยกมาของ ${nextMeta.month} พ.ศ. ${nextMeta.year} ใช่หรือไม่?`,
       confirmLabel: 'ยืนยันปิดงวดและยกยอด',
       tone: 'primary',
@@ -907,8 +972,9 @@ export default function App() {
             closedAt: new Date().toLocaleString('th-TH'),
           };
 
-          if (!nextPeriods[nMeta.key]) {
-            nextPeriods[nMeta.key] = createPeriodRecord(
+          let updatedPeriods = nextPeriods;
+          if (!updatedPeriods[nMeta.key]) {
+            updatedPeriods[nMeta.key] = createPeriodRecord(
               nMeta.month,
               nMeta.year,
               cCashLedger.balance,
@@ -917,9 +983,15 @@ export default function App() {
               {},
               false
             );
+          } else {
+            updatedPeriods = cascadeCarryForwardFromPeriod(
+              updatedPeriods,
+              cKey,
+              p.banks.map((b) => b.id)
+            ).periods;
           }
 
-          const targetRecord = nextPeriods[nMeta.key];
+          const targetRecord = updatedPeriods[nMeta.key];
           const nextBanks = p.banks.map((b) => ({
             ...b,
             carryForward: Number(targetRecord.openingBanks?.[b.id] ?? 0),
@@ -935,7 +1007,7 @@ export default function App() {
               items: Array.isArray(targetRecord.cashItems) ? [...targetRecord.cashItems] : [],
             },
             banks: nextBanks,
-            periods: nextPeriods,
+            periods: updatedPeriods,
           };
         });
         showToast(`ปิดงวดและยกยอดไป ${nextMeta.month} พ.ศ. ${nextMeta.year} เรียบร้อยแล้ว`);

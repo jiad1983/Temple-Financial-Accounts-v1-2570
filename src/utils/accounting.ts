@@ -138,6 +138,79 @@ export function createPeriodRecord(
   };
 }
 
+function roundMoney2(value: number): number {
+  return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Propagates closing cash and bank balances from `startKey` forward into every
+ * subsequent existing period (sorted chronologically by YYYY-MM key).
+ * Only updates `openingCash` and `openingBanks`; never touches transactions or lock states.
+ */
+export function cascadeCarryForwardFromPeriod(
+  periods: Record<string, PeriodRecord>,
+  startKey: string,
+  bankIds: string[]
+): { periods: Record<string, PeriodRecord>; updatedKeys: string[] } {
+  const sortedKeys = Object.keys(periods).sort();
+  const startIdx = sortedKeys.indexOf(startKey);
+  if (startIdx < 0 || startIdx >= sortedKeys.length - 1) {
+    return { periods, updatedKeys: [] };
+  }
+
+  const nextPeriods: Record<string, PeriodRecord> = { ...periods };
+  const updatedKeys: string[] = [];
+
+  const startRec = nextPeriods[startKey];
+  let prevCashBalance = roundMoney2(
+    calculateLedger(startRec.openingCash, startRec.cashItems).balance
+  );
+  const prevBankBalances: Record<string, number> = {};
+  bankIds.forEach((bId) => {
+    prevBankBalances[bId] = roundMoney2(
+      calculateLedger(startRec.openingBanks?.[bId] ?? 0, startRec.bankItems?.[bId] || []).balance
+    );
+  });
+
+  for (let i = startIdx + 1; i < sortedKeys.length; i++) {
+    const k = sortedKeys[i];
+    const rec = nextPeriods[k];
+    const prevOpeningCash = roundMoney2(rec.openingCash);
+    const nextOpeningBanks: Record<string, number> = { ...(rec.openingBanks || {}) };
+    let changed = Math.abs(prevOpeningCash - prevCashBalance) > 0.001;
+
+    bankIds.forEach((bId) => {
+      const oldVal = roundMoney2(rec.openingBanks?.[bId] ?? 0);
+      const nextVal = prevBankBalances[bId] ?? 0;
+      if (Math.abs(oldVal - nextVal) > 0.001) {
+        changed = true;
+      }
+      nextOpeningBanks[bId] = nextVal;
+    });
+
+    if (changed) {
+      nextPeriods[k] = {
+        ...rec,
+        openingCash: prevCashBalance,
+        openingBanks: nextOpeningBanks,
+      };
+      updatedKeys.push(k);
+    }
+
+    const updatedRec = nextPeriods[k];
+    prevCashBalance = roundMoney2(
+      calculateLedger(updatedRec.openingCash, updatedRec.cashItems).balance
+    );
+    bankIds.forEach((bId) => {
+      prevBankBalances[bId] = roundMoney2(
+        calculateLedger(updatedRec.openingBanks?.[bId] ?? 0, updatedRec.bankItems?.[bId] || []).balance
+      );
+    });
+  }
+
+  return { periods: nextPeriods, updatedKeys };
+}
+
 export function createTempleData(
   id: string,
   templeName: string,

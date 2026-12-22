@@ -751,7 +751,7 @@ export function OfficialReportSheet({ temple, onPrint, onNotify }: ReportSheetPr
           </div>
 
           <div className="sig-footer-keep">
-            <div className={`mt-10 flex flex-col items-end gap-7 text-center print:mt-5 print:gap-4 sig-font-${sigFontSizePt}`}>
+            <div className={`mt-10 flex flex-col items-end gap-14 text-center print:mt-5 print:gap-11 sig-font-${sigFontSizePt}`}>
               <div className="sig-report-block">
                 <p className="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p>
                 <div className="sig-name">{temple.settings.preparerName}</div>
