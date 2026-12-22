@@ -32,6 +32,7 @@ import { AdminView } from './components/AdminView';
 import {
   PendingStatusView,
   TempleRegistrationFormView,
+  VerifyEmailView,
   WelcomeLoginView,
 } from './components/AuthGateViews';
 import { BackupView } from './components/BackupView';
@@ -46,12 +47,18 @@ import {
   auth,
   checkIsAdmin,
   deleteRegistration,
+  formatAuthError,
   isQuotaError,
   loadCloudWorkspace,
+  refreshUserVerification,
+  resendVerificationEmail,
+  resetPasswordEmail,
   reviewRegistration,
   saveCloudWorkspace,
+  signInWithEmail,
   signInWithGoogle,
   signOutUser,
+  signUpWithEmail,
   submitTempleRegistration,
   subscribeAllRegistrations,
   subscribeOwnRegistration,
@@ -83,12 +90,14 @@ import {
   createTempleData,
   DEFAULT_DEVELOPER_INFO,
   formatMoney,
+  getDefaultStore,
   getNextPeriodMeta,
   getPeriodKey,
   getPrevPeriodMeta,
   loadStore,
   normalizeTemplePeriods,
   saveStore,
+  STORAGE_KEY,
   THAI_MONTHS,
   THEME_KEY,
 } from './utils/accounting';
@@ -154,9 +163,14 @@ export default function App() {
   // Firebase Auth & multi-temple approval workflow
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [offlineGuest, setOfflineGuest] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [verifyChecking, setVerifyChecking] = useState(false);
+  const [verifyResending, setVerifyResending] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifyNotice, setVerifyNotice] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
   const [myRegistration, setMyRegistration] = useState<TempleRegistration | null | undefined>(
     undefined
@@ -225,15 +239,14 @@ export default function App() {
     };
   }, [themeMode]);
 
-  useEffect(() => {
-    saveStore(store);
-  }, [store]);
-
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthError('');
+      setAuthNotice('');
+      setVerifyError('');
+      setVerifyNotice('');
       setEditingReg(false);
       setRegError('');
       loadedCloudUidRef.current = null;
@@ -241,11 +254,12 @@ export default function App() {
       setCloudReady(false);
       setCloudStatus('idle');
       if (nextUser) {
-        setOfflineGuest(false);
+        setEmailVerified(Boolean(nextUser.emailVerified));
         const adminFlag = await checkIsAdmin(nextUser);
         setIsAdmin(adminFlag);
         setMyRegistration(adminFlag ? null : undefined);
       } else {
+        setEmailVerified(false);
         setIsAdmin(false);
         setMyRegistration(undefined);
         setAllRegistrations([]);
@@ -255,9 +269,9 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Subscribe to own registration record for non-admin signed-in users
+  // Subscribe to own registration record for verified non-admin signed-in users
   useEffect(() => {
-    if (!authReady || !user || isAdmin) return;
+    if (!authReady || !user || isAdmin || !emailVerified) return;
     setMyRegistration(undefined);
     const unsub = subscribeOwnRegistration(
       user.uid,
@@ -270,7 +284,7 @@ export default function App() {
       }
     );
     return unsub;
-  }, [authReady, user, isAdmin]);
+  }, [authReady, user, isAdmin, emailVerified]);
 
   // Subscribe to all registrations for Admin
   useEffect(() => {
@@ -361,9 +375,15 @@ export default function App() {
     };
   }, [authReady, user, isApprovedAccount, isAdmin, myRegistration]);
 
+  // Save local offline cache only for approved accounts & admin after cloud state is ready
+  useEffect(() => {
+    if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
+    saveStore(store);
+  }, [store, authReady, user, isApprovedAccount, cloudReady]);
+
   // Debounced cloud save for approved accounts & admin (>= 1.5s)
   useEffect(() => {
-    if (!authReady || !user || !isApprovedAccount || !cloudReady || offlineGuest) return;
+    if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
     if (skipNextCloudSaveRef.current) {
       skipNextCloudSaveRef.current = false;
       return;
@@ -386,7 +406,7 @@ export default function App() {
         window.clearTimeout(cloudSaveTimerRef.current);
       }
     };
-  }, [store, authReady, user, isApprovedAccount, cloudReady, offlineGuest]);
+  }, [store, authReady, user, isApprovedAccount, cloudReady]);
 
   const showToast = useCallback((msg: string, duration = 3000) => {
     if (toastTimerRef.current) {
@@ -1060,6 +1080,23 @@ export default function App() {
       try {
         const parsed = JSON.parse(rawText || '{}');
         if (parsed.store && Array.isArray(parsed.store.temples) && parsed.store.temples.length > 0) {
+          if (!isAdmin) {
+            const first = normalizeTemplePeriods({ ...parsed.store.temples[0], id: temple.id });
+            setConfirmState({
+              title: 'ยืนยันการนำเข้าไฟล์สำรอง (.json)',
+              message: `ต้องการนำเข้าข้อมูลจากไฟล์สำรองทับข้อมูลบัญชีวัดของคุณหรือไม่?`,
+              confirmLabel: 'ยืนยันนำเข้า',
+              tone: 'danger',
+              onConfirm: () => {
+                setStore((prev) => ({
+                  ...prev,
+                  temples: prev.temples.map((t) => (t.id === temple.id ? first : t)),
+                }));
+                showToast('นำเข้าข้อมูลสำรองเรียบร้อยแล้ว');
+              },
+            });
+            return;
+          }
           const importedTemples = parsed.store.temples.map((t: TempleData) => normalizeTemplePeriods(t));
           setConfirmState({
             title: 'ยืนยันการนำเข้าข้อมูลทั้งหมด',
@@ -1201,23 +1238,112 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
     setAuthError('');
+    setAuthNotice('');
     try {
       await signInWithGoogle();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('ไม่สามารถเข้าสู่ระบบด้วยบัญชี Google ได้ กรุณาลองใหม่อีกครั้ง');
+        setAuthError(formatAuthError(err));
       }
     } finally {
       setAuthLoading(false);
     }
   };
 
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setAuthLoading(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await signInWithEmail(email, password);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleEmailSignUp = async (email: string, password: string, displayName: string) => {
+    setAuthLoading(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      const created = await signUpWithEmail(email, password, displayName);
+      setVerifyNotice(`ส่งลิงก์ยืนยันไปยัง ${created.email || email} เรียบร้อยแล้ว`);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (email: string) => {
+    setAuthLoading(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await resetPasswordEmail(email);
+      setAuthNotice(`ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่ไปที่ ${email} แล้ว (ตรวจในโฟลเดอร์ Spam ด้วยครับ)`);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    if (!user) return;
+    setVerifyChecking(true);
+    setVerifyError('');
+    setVerifyNotice('');
+    try {
+      const result = await refreshUserVerification(user);
+      if (result.emailVerified) {
+        setUser(result.user);
+        setEmailVerified(true);
+        const adminFlag = await checkIsAdmin(result.user);
+        setIsAdmin(adminFlag);
+        setMyRegistration(adminFlag ? null : undefined);
+        showToast('ยืนยันอีเมลเรียบร้อยแล้ว');
+      } else {
+        setVerifyError('ยังไม่พบการยืนยันอีเมล กรุณาเปิดอีเมลแล้วกดลิงก์ยืนยันก่อนกดปุ่มนี้อีกครั้ง');
+      }
+    } catch (err) {
+      setVerifyError(formatAuthError(err));
+    } finally {
+      setVerifyChecking(false);
+    }
+  };
+
+  const handleResendVerificationEmail = async () => {
+    if (!user) return;
+    setVerifyResending(true);
+    setVerifyError('');
+    setVerifyNotice('');
+    try {
+      await resendVerificationEmail(user);
+      setVerifyNotice('ส่งลิงก์ยืนยันอีเมลใหม่เรียบร้อยแล้ว กรุณาตรวจสอบกล่องจดหมายและ Spam');
+    } catch (err) {
+      setVerifyError(formatAuthError(err));
+    } finally {
+      setVerifyResending(false);
+    }
+  };
+
   const handleSignOut = async () => {
     try {
+      const wasAdmin = isAdmin;
       await signOutUser();
+      if (!wasAdmin) {
+        try {
+          window.localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          // Ignore storage error
+        }
+        setStore(getDefaultStore());
+      }
       setActiveTab('dashboard');
-      setOfflineGuest(false);
       showToast('ออกจากระบบเรียบร้อยแล้ว');
     } catch {
       showToast('ออกจากระบบไม่สำเร็จ กรุณาลองใหม่');
@@ -1303,19 +1429,42 @@ export default function App() {
     );
   }
 
-  if (!user && !offlineGuest) {
+  if (!user) {
     return (
       <WelcomeLoginView
         loading={authLoading}
         error={authError}
-        onSignIn={() => void handleGoogleSignIn()}
-        onContinueOffline={() => setOfflineGuest(true)}
+        notice={authNotice}
+        onClearMessages={() => {
+          setAuthError('');
+          setAuthNotice('');
+        }}
+        onGoogleSignIn={() => void handleGoogleSignIn()}
+        onEmailSignIn={(email, password) => void handleEmailSignIn(email, password)}
+        onEmailSignUp={(email, password, displayName) =>
+          void handleEmailSignUp(email, password, displayName)
+        }
+        onResetPassword={(email) => void handleResetPassword(email)}
         developer={developerInfo}
       />
     );
   }
 
-  if (user && !isAdmin && !offlineGuest) {
+  if (user && !isAdmin) {
+    if (!emailVerified) {
+      return (
+        <VerifyEmailView
+          user={user}
+          checking={verifyChecking}
+          resending={verifyResending}
+          error={verifyError}
+          notice={verifyNotice}
+          onCheckVerified={() => void handleCheckEmailVerified()}
+          onResendEmail={() => void handleResendVerificationEmail()}
+          onSignOut={() => void handleSignOut()}
+        />
+      );
+    }
     if (myRegistration === undefined) {
       return (
         <div className="flex min-h-screen items-center justify-center bg-[#faf7f8] text-[#7d2e4c] dark:bg-[#140f12] dark:text-[#f6b8cd]">
@@ -1346,7 +1495,6 @@ export default function App() {
           developer={developerInfo}
           onEdit={() => setEditingReg(true)}
           onSignOut={() => void handleSignOut()}
-          onContinueOffline={() => setOfflineGuest(true)}
         />
       );
     }
@@ -1375,31 +1523,37 @@ export default function App() {
         <div className="mx-3.5 mt-1 space-y-3 rounded-2xl bg-[#f7f2f4] p-3.5 dark:bg-[#22191e]">
           <div>
             <label className="mb-1.5 block text-[11px] font-semibold tracking-wide text-[#7a5b68] dark:text-[#bfa3ae]">
-              วัดที่กำลังจัดการ
+              {isAdmin ? 'วัดที่กำลังจัดการ' : 'บัญชีวัดของคุณ'}
             </label>
-            <div className="flex items-center gap-1.5">
-              <select
-                aria-label="เลือกวัด"
-                value={temple.id}
-                onChange={(e) => setStore((prev) => ({ ...prev, activeTempleId: e.target.value }))}
-                className="min-h-[38px] min-w-0 flex-1 cursor-pointer rounded-xl border border-[#e3d7dc] bg-white px-2.5 text-xs font-semibold text-[#2f1c24] transition-colors hover:border-[#cfb9c2] focus:border-[#8e3b5b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/25 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-white dark:hover:border-[#553e48]"
-              >
-                {store.temples.map((tm) => (
-                  <option key={tm.id} value={tm.id}>
-                    {tm.settings.templeName}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                title="เพิ่มวัดใหม่"
-                aria-label="เพิ่มวัดใหม่"
-                onClick={() => setTempleOpen(true)}
-                className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[#e3d7dc] bg-white text-[#7d2e4c] transition-colors hover:border-[#cfb9c2] hover:bg-[#fcf3f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-[#f6b8cd] dark:hover:bg-[#2a1f25]"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
+            {isAdmin ? (
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="เลือกวัด"
+                  value={temple.id}
+                  onChange={(e) => setStore((prev) => ({ ...prev, activeTempleId: e.target.value }))}
+                  className="min-h-[38px] min-w-0 flex-1 cursor-pointer rounded-xl border border-[#e3d7dc] bg-white px-2.5 text-xs font-semibold text-[#2f1c24] transition-colors hover:border-[#cfb9c2] focus:border-[#8e3b5b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/25 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-white dark:hover:border-[#553e48]"
+                >
+                  {store.temples.map((tm) => (
+                    <option key={tm.id} value={tm.id}>
+                      {tm.settings.templeName}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  title="เพิ่มวัดใหม่"
+                  aria-label="เพิ่มวัดใหม่"
+                  onClick={() => setTempleOpen(true)}
+                  className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-[#e3d7dc] bg-white text-[#7d2e4c] transition-colors hover:border-[#cfb9c2] hover:bg-[#fcf3f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:border-[#3a2b32] dark:bg-[#191317] dark:text-[#f6b8cd] dark:hover:bg-[#2a1f25]"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex min-h-[38px] items-center rounded-xl border border-[#e3d7dc] bg-white px-3 text-xs font-semibold text-[#2f1c24] dark:border-[#3a2b32] dark:bg-[#191317] dark:text-white">
+                <span className="truncate">{temple.settings.templeName}</span>
+              </div>
+            )}
           </div>
 
           <div>
@@ -1489,7 +1643,7 @@ export default function App() {
                           : 'text-[#876574] group-hover:text-[#7d2e4c] dark:text-[#b496a2] dark:group-hover:text-[#f6b8cd]'
                       }`}
                     />
-                    <span>{item.label}</span>
+                    <span>{item.id === 'settings' && !isAdmin ? 'ตั้งค่าบัญชีวัด' : item.label}</span>
                   </button>
                 );
               })}
@@ -1652,7 +1806,7 @@ export default function App() {
                   /
                 </span>
                 <h1 className="shrink-0 whitespace-nowrap text-[17px] font-bold tracking-tight text-[#2f1c24] dark:text-white">
-                  {PAGE_TITLES[activeTab]}
+                  {activeTab === 'settings' && !isAdmin ? 'ตั้งค่าบัญชีวัด' : PAGE_TITLES[activeTab]}
                 </h1>
               </div>
             </div>
@@ -1813,6 +1967,7 @@ export default function App() {
             <SettingsView
               store={store}
               temple={temple}
+              isAdmin={isAdmin}
               themeMode={themeMode}
               onChangeThemeMode={applyThemeMode}
               onUpdateSetting={(key, value) =>
@@ -1873,6 +2028,23 @@ export default function App() {
                   },
                 }))
               }
+              onResetToTemplate={() => {
+                setConfirmState({
+                  title: 'ยืนยันล้างข้อมูลทั้งหมด',
+                  message:
+                    'ต้องการรีเซ็ตข้อมูลทั้งหมดกลับเป็นต้นแบบ “วัดพันษี” แบบว่างเปล่าใช่หรือไม่? รายการบัญชี บัญชีธนาคาร และประวัติสำรองทั้งหมดในพื้นที่ทำงานนี้จะถูกล้างออก',
+                  confirmLabel: 'ยืนยันล้างข้อมูล',
+                  tone: 'danger',
+                  onConfirm: () => {
+                    const fresh = getDefaultStore();
+                    setStore((prev) => ({
+                      ...fresh,
+                      developer: { ...DEFAULT_DEVELOPER_INFO, ...(prev.developer || {}) },
+                    }));
+                    showToast('ล้างข้อมูลเรียบร้อยแล้ว เริ่มต้นใหม่จากต้นแบบวัดพันษี');
+                  },
+                });
+              }}
             />
           )}
 
@@ -2095,35 +2267,41 @@ export default function App() {
             </div>
 
             <div className="space-y-4">
-              {/* Temple selector */}
+              {/* Temple selector (Admin) or read-only temple name (registered temple) */}
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#6f5761] dark:text-[#cbb3bd]">
-                  เลือกวัด
+                  {isAdmin ? 'เลือกวัด' : 'บัญชีวัดของคุณ'}
                 </label>
-                <div className="flex gap-2">
-                  <select
-                    value={temple.id}
-                    onChange={(e) => setStore((prev) => ({ ...prev, activeTempleId: e.target.value }))}
-                    className="min-h-[44px] flex-1 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3 text-sm font-semibold dark:border-[#3d2d34] dark:bg-[#2a1f24]"
-                  >
-                    {store.temples.map((tm) => (
-                      <option key={tm.id} value={tm.id}>
-                        {tm.settings.templeName}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreOpen(false);
-                      setTempleOpen(true);
-                    }}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white"
-                  >
-                    <Plus className="h-4 w-4" />
-                    เพิ่มวัด
-                  </button>
-                </div>
+                {isAdmin ? (
+                  <div className="flex gap-2">
+                    <select
+                      value={temple.id}
+                      onChange={(e) => setStore((prev) => ({ ...prev, activeTempleId: e.target.value }))}
+                      className="min-h-[44px] flex-1 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3 text-sm font-semibold dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                    >
+                      {store.temples.map((tm) => (
+                        <option key={tm.id} value={tm.id}>
+                          {tm.settings.templeName}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMoreOpen(false);
+                        setTempleOpen(true);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white"
+                    >
+                      <Plus className="h-4 w-4" />
+                      เพิ่มวัด
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex min-h-[44px] items-center rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3.5 text-sm font-semibold text-[#2f1c24] dark:border-[#3d2d34] dark:bg-[#2a1f24] dark:text-white">
+                    <span className="truncate">{temple.settings.templeName}</span>
+                  </div>
+                )}
               </div>
 
               {/* Month / Year selector */}

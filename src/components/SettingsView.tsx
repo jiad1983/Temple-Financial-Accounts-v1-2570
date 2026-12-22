@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Code2, Moon, Pencil, Plus, Sun, SunMoon, Trash2 } from 'lucide-react';
+import { Code2, Moon, Pencil, Plus, RotateCcw, Sun, SunMoon, Trash2 } from 'lucide-react';
 import type {
   AccountingStore,
   BankAccount,
@@ -16,6 +16,7 @@ import { OfflineSettingsCard } from './PWAInstallControls';
 interface SettingsViewProps {
   store: AccountingStore;
   temple: TempleData;
+  isAdmin: boolean;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onUpdateSetting: <K extends keyof TempleSettings>(key: K, value: TempleSettings[K]) => void;
@@ -28,6 +29,7 @@ interface SettingsViewProps {
   onDeleteBank: (bankId: string) => void;
   onUpdatePresets: (presets: QuickPreset[]) => void;
   onUpdateDeveloper: <K extends keyof DeveloperInfo>(key: K, value: DeveloperInfo[K]) => void;
+  onResetToTemplate: () => void;
 }
 
 const PRESET_CAT_LABELS: Record<TransactionCategory, string> = {
@@ -42,6 +44,7 @@ const PRESET_CAT_LABELS: Record<TransactionCategory, string> = {
 export function SettingsView({
   store,
   temple,
+  isAdmin,
   themeMode,
   onChangeThemeMode,
   onUpdateSetting,
@@ -54,6 +57,7 @@ export function SettingsView({
   onDeleteBank,
   onUpdatePresets,
   onUpdateDeveloper,
+  onResetToTemplate,
 }: SettingsViewProps) {
   const [newPresetLabel, setNewPresetLabel] = useState('');
   const [newPresetCat, setNewPresetCat] = useState<TransactionCategory>('cash_income');
@@ -96,14 +100,16 @@ export function SettingsView({
               <Plus className="h-3.5 w-3.5" />
               เพิ่ม พ.ศ.
             </button>
-            <button
-              type="button"
-              onClick={onAddTemple}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              เพิ่มวัดใหม่
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onAddTemple}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                เพิ่มวัดใหม่
+              </button>
+            )}
           </div>
         </div>
 
@@ -165,8 +171,8 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Bank accounts & Multi-temple */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {/* Bank accounts & Multi-temple (Admin only) */}
+      <div className={`grid grid-cols-1 gap-6 ${isAdmin ? 'lg:grid-cols-2' : ''}`}>
         <section className="rounded-2xl border border-[#e7dde1] bg-white p-5 dark:border-[#36272e] dark:bg-[#20181c]">
           <div className="flex items-center justify-between gap-2 border-b border-[#efe7ea] pb-3.5 dark:border-[#34262d]">
             <div>
@@ -220,52 +226,54 @@ export function SettingsView({
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#e7dde1] bg-white p-5 dark:border-[#36272e] dark:bg-[#20181c]">
-          <div className="flex items-center justify-between gap-2 border-b border-[#efe7ea] pb-3.5 dark:border-[#34262d]">
-            <div>
-              <h2 className="text-base font-bold text-[#2f1c24] dark:text-white">
-                รายชื่อวัดในระบบ ({store.temples.length})
-              </h2>
-              <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">สลับหรือจัดการข้อมูลหลายวัดแยกกัน</p>
+        {isAdmin && (
+          <section className="rounded-2xl border border-[#e7dde1] bg-white p-5 dark:border-[#36272e] dark:bg-[#20181c]">
+            <div className="flex items-center justify-between gap-2 border-b border-[#efe7ea] pb-3.5 dark:border-[#34262d]">
+              <div>
+                <h2 className="text-base font-bold text-[#2f1c24] dark:text-white">
+                  รายชื่อวัดในระบบ ({store.temples.length})
+                </h2>
+                <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">สลับหรือจัดการข้อมูลหลายวัดแยกกัน</p>
+              </div>
             </div>
-          </div>
-          <div className="mt-3 divide-y divide-[#f2eaed] dark:divide-[#2e2127]">
-            {store.temples.map((tm) => {
-              const active = tm.id === temple.id;
-              return (
-                <div key={tm.id} className="flex items-center justify-between gap-3 py-3">
-                  <button
-                    type="button"
-                    onClick={() => onSwitchTemple(tm.id)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div
-                      className={`truncate text-sm font-semibold ${
-                        active ? 'text-[#7d2e4c] dark:text-[#f6b8cd]' : 'text-[#2f1c24] dark:text-[#f9eff2]'
-                      }`}
-                    >
-                      {tm.settings.templeName}
-                      {active ? ' (กำลังใช้งาน)' : ''}
-                    </div>
-                    <div className="truncate text-xs text-[#6f5761] dark:text-[#cbb3bd]">
-                      {tm.settings.templeAddress}
-                    </div>
-                  </button>
-                  {store.temples.length > 1 && (
+            <div className="mt-3 divide-y divide-[#f2eaed] dark:divide-[#2e2127]">
+              {store.temples.map((tm) => {
+                const active = tm.id === temple.id;
+                return (
+                  <div key={tm.id} className="flex items-center justify-between gap-3 py-3">
                     <button
                       type="button"
-                      aria-label="ลบวัด"
-                      onClick={() => onDeleteTemple(tm.id)}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                      onClick={() => onSwitchTemple(tm.id)}
+                      className="min-w-0 flex-1 text-left"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <div
+                        className={`truncate text-sm font-semibold ${
+                          active ? 'text-[#7d2e4c] dark:text-[#f6b8cd]' : 'text-[#2f1c24] dark:text-[#f9eff2]'
+                        }`}
+                      >
+                        {tm.settings.templeName}
+                        {active ? ' (กำลังใช้งาน)' : ''}
+                      </div>
+                      <div className="truncate text-xs text-[#6f5761] dark:text-[#cbb3bd]">
+                        {tm.settings.templeAddress}
+                      </div>
                     </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
+                    {store.temples.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label="ลบวัด"
+                        onClick={() => onDeleteTemple(tm.id)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Quick Presets customization */}
@@ -379,8 +387,10 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Developer Info */}
-      <section className="rounded-2xl border border-[#e7dde1] bg-white p-5 dark:border-[#36272e] dark:bg-[#20181c]">
+      {/* Developer Info & Reset to Blank Template (Admin only) */}
+      {isAdmin && (
+        <>
+          <section className="rounded-2xl border border-[#e7dde1] bg-white p-5 dark:border-[#36272e] dark:bg-[#20181c]">
         <div className="flex items-start gap-3 border-b border-[#efe7ea] pb-4 dark:border-[#34262d]">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f6e8ee] text-[#7d2e4c] dark:bg-[#35212a] dark:text-[#f6b8cd]">
             <Code2 className="h-[18px] w-[18px]" />
@@ -476,6 +486,35 @@ export function SettingsView({
           </div>
         </div>
       </section>
+
+      {/* Reset to Blank Template */}
+      <section className="rounded-2xl border border-rose-200 bg-white p-5 dark:border-rose-900/50 dark:bg-[#20181c]">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+              <RotateCcw className="h-[18px] w-[18px]" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#2f1c24] dark:text-white">
+                ล้างข้อมูลและเริ่มต้นใหม่จากต้นแบบ
+              </h2>
+              <p className="text-xs leading-relaxed text-[#6f5761] dark:text-[#cbb3bd]">
+                รีเซ็ตข้อมูลในพื้นที่ทำงานนี้ให้กลับเป็นต้นแบบ “วัดพันษี” แบบว่างเปล่าทั้งหมด (ไม่มีบัญชีธนาคาร รายการ หรือยอดยกมาเดิม)
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onResetToTemplate}
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200 dark:hover:bg-rose-900/50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            ล้างข้อมูลเริ่มใหม่
+          </button>
+        </div>
+      </section>
+        </>
+      )}
     </div>
   );
 }

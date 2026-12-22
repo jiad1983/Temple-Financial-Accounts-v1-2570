@@ -112,11 +112,15 @@ export function OfficialLedgerSheet({
                   onChange={(e) => onSelectBank?.(e.target.value)}
                   className="min-h-[42px] max-w-full flex-1 rounded-xl border border-[#dfd2d7] bg-[#faf6f8] px-3 text-sm font-medium text-[#2f1c24] focus:border-[#8e3b5b] focus:outline-none dark:border-[#3e2e35] dark:bg-[#2a1f24] dark:text-[#f9eff2] sm:flex-initial"
                 >
-                  {temple.banks.map((b, i) => (
-                    <option key={b.id} value={b.id}>
-                      2.{i + 1} ธ.{b.name} · {b.accountName || temple.settings.templeName} ({b.accountNo})
-                    </option>
-                  ))}
+                  {temple.banks.length === 0 ? (
+                    <option value="">ยังไม่มีบัญชีธนาคาร</option>
+                  ) : (
+                    temple.banks.map((b, i) => (
+                      <option key={b.id} value={b.id}>
+                        2.{i + 1} ธ.{b.name} · {b.accountName || temple.settings.templeName} ({b.accountNo})
+                      </option>
+                    ))
+                  )}
                 </select>
                 {bank && onEditBank && (
                   <button
@@ -167,7 +171,7 @@ export function OfficialLedgerSheet({
                   type="number"
                   inputMode="decimal"
                   step="0.01"
-                  disabled={periodClosed}
+                  disabled={periodClosed || (!isCash && !bank)}
                   value={carry === 0 ? '' : carry}
                   onChange={(e) =>
                     onUpdateCarry?.(e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)

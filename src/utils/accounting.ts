@@ -9,7 +9,7 @@ import type {
   TransactionItem,
 } from '../types/accounting';
 
-export const STORAGE_KEY = 'temple_accounting_sattabongkot_v1';
+export const STORAGE_KEY = 'temple_accounting_phansee_v2';
 export const THEME_KEY = 'temple_accounting_dark_mode_v1';
 
 export const THAI_MONTHS = [
@@ -141,53 +141,11 @@ export function createPeriodRecord(
 export function createTempleData(
   id: string,
   templeName: string,
-  templeAddress = 'ตำบลจารพัต อำเภอศีขรภูมิ จังหวัดสุรินทร์'
+  templeAddress = ''
 ): TempleData {
   const defaultYear = '2569';
   const defaultMonth = 'ธันวาคม';
   const defaultPeriodKey = getPeriodKey(defaultMonth, defaultYear);
-
-  const defaultBanks: BankAccount[] = [
-    {
-      id: `${id}-bank-1`,
-      name: 'กรุงไทย',
-      accountName: templeName,
-      branch: 'ศีขรภูมิ',
-      accountNo: '000-0-00000-0',
-      carryForward: 500,
-      items: [
-        {
-          id: `${id}-b1-1`,
-          type: 'income',
-          day: 11,
-          month: defaultMonth,
-          year: defaultYear,
-          desc: 'นำเงินสดฝากธนาคาร',
-          receipt: '',
-          amount: 5000,
-        },
-        {
-          id: `${id}-b1-2`,
-          type: 'income',
-          day: 15,
-          month: defaultMonth,
-          year: defaultYear,
-          desc: 'รับเงินโอนบริจาค',
-          receipt: '',
-          amount: 10000,
-        },
-      ],
-    },
-    {
-      id: `${id}-bank-2`,
-      name: 'ออมสิน',
-      accountName: templeName,
-      branch: 'แยกวัดหนองบัว',
-      accountNo: '200887060888',
-      carryForward: 0,
-      items: [],
-    },
-  ];
 
   const baseTemple: TempleData = {
     id,
@@ -196,14 +154,14 @@ export function createTempleData(
       templeAddress,
       month: defaultMonth,
       year: defaultYear,
-      preparerName: '(นาย............................................)',
+      preparerName: '',
       preparerRole: 'ไวยาวัจกร / ผู้ที่ได้รับมอบหมาย',
-      abbotName: '(พระครูอนุวัฒน์ปัญญาภรณ์)',
+      abbotName: '',
       abbotRole: `เจ้าอาวาส${templeName}`,
     },
     cash: { carryForward: 0, items: [] },
-    banks: defaultBanks,
-    selectedBankId: `${id}-bank-1`,
+    banks: [],
+    selectedBankId: '',
     years: ['2567', '2568', '2569', '2570'],
     backups: [],
     periods: {},
@@ -214,9 +172,9 @@ export function createTempleData(
     defaultMonth,
     defaultYear,
     0,
-    defaultBanks.map((b) => ({ id: b.id, opening: Number(b.carryForward || 0) })),
     [],
-    Object.fromEntries(defaultBanks.map((b) => [b.id, [...b.items]])),
+    [],
+    {},
     false
   );
 
@@ -288,7 +246,7 @@ export const DEFAULT_DEVELOPER_INFO = {
 };
 
 export function getDefaultStore(): AccountingStore {
-  const first = createTempleData('temple-1', 'วัดพันษี');
+  const first = createTempleData('temple-1', 'วัดพันษี', '');
   return { activeTempleId: first.id, temples: [first], developer: { ...DEFAULT_DEVELOPER_INFO } };
 }
 

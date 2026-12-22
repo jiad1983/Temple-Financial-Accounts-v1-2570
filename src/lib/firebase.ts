@@ -1,9 +1,15 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -27,6 +33,7 @@ import type { AccountingStore, RegistrationStatus, TempleRegistration } from '..
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+auth.languageCode = 'th';
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -120,9 +127,87 @@ function stripUndefined<T>(value: T): T {
   return value;
 }
 
+export function formatAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+
+  if (code === 'auth/email-already-in-use' || msg.includes('email-already-in-use')) {
+    return 'อีเมลนี้ถูกใช้สมัครไว้แล้ว กรุณาเข้าสู่ระบบหรือกดลืมรหัสผ่าน';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    msg.includes('invalid-credential')
+  ) {
+    return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง';
+  }
+  if (code === 'auth/invalid-email' || msg.includes('invalid-email')) {
+    return 'รูปแบบอีเมลไม่ถูกต้อง';
+  }
+  if (code === 'auth/weak-password' || msg.includes('weak-password')) {
+    return 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร';
+  }
+  if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
+    return 'ทำรายการบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง';
+  }
+  if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+    return 'ยังไม่ได้เปิดใช้งานระบบอีเมล/รหัสผ่านใน Firebase Console (Authentication → Sign-in method → Email/Password)';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่';
+  }
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน Google กรุณาอนุญาตป๊อปอัปหรือใช้อีเมล/รหัสผ่านแทน';
+  }
+  return 'ไม่สามารถดำเนินการได้ กรุณาลองใหม่อีกครั้ง';
+}
+
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
+}
+
+export async function signUpWithEmail(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<User> {
+  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const cleanName = clampStr(displayName, 120);
+  if (cleanName) {
+    await updateProfile(cred.user, { displayName: cleanName });
+  }
+  await sendEmailVerification(cred.user);
+  return cred.user;
+}
+
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return cred.user;
+}
+
+export async function resendVerificationEmail(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
+export async function resetPasswordEmail(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function refreshUserVerification(user: User): Promise<{
+  user: User;
+  emailVerified: boolean;
+}> {
+  await reload(user);
+  const refreshed = auth.currentUser || user;
+  if (refreshed.emailVerified) {
+    await refreshed.getIdToken(true);
+  }
+  return { user: refreshed, emailVerified: Boolean(refreshed.emailVerified) };
 }
 
 export async function signOutUser(): Promise<void> {

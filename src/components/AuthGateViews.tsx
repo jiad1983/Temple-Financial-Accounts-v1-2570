@@ -1,16 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Ban,
+  CheckCircle2,
   Clock3,
+  Eye,
+  EyeOff,
+  KeyRound,
   Landmark,
   Loader2,
   LogIn,
   LogOut,
+  Mail,
+  MailCheck,
   PencilLine,
   Phone,
+  RefreshCw,
   Send,
   ShieldCheck,
-  WifiOff,
+  UserPlus,
   XCircle,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -20,21 +27,85 @@ import type { RegistrationFormInput } from '../lib/firebase';
 interface WelcomeLoginViewProps {
   loading: boolean;
   error: string;
-  onSignIn: () => void;
-  onContinueOffline: () => void;
+  notice?: string;
+  onClearMessages: () => void;
+  onGoogleSignIn: () => void;
+  onEmailSignIn: (email: string, password: string) => void;
+  onEmailSignUp: (email: string, password: string, displayName: string) => void;
+  onResetPassword: (email: string) => void;
   developer: DeveloperInfo;
 }
 
 export function WelcomeLoginView({
   loading,
   error,
-  onSignIn,
-  onContinueOffline,
+  notice,
+  onClearMessages,
+  onGoogleSignIn,
+  onEmailSignIn,
+  onEmailSignUp,
+  onResetPassword,
   developer,
 }: WelcomeLoginViewProps) {
+  const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localError, setLocalError] = useState('');
+
+  const switchMode = (next: 'login' | 'signup' | 'reset') => {
+    setMode(next);
+    setLocalError('');
+    onClearMessages();
+  };
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setLocalError('กรุณากรอกอีเมลให้ถูกต้อง');
+      return;
+    }
+
+    if (mode === 'reset') {
+      setLocalError('');
+      onResetPassword(cleanEmail);
+      return;
+    }
+
+    if (mode === 'signup') {
+      if (displayName.trim().length < 2) {
+        setLocalError('กรุณากรอกชื่อผู้ติดต่อ / ไวยาวัจกร อย่างน้อย 2 ตัวอักษร');
+        return;
+      }
+      if (password.length < 6) {
+        setLocalError('รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setLocalError('รหัสผ่านและการยืนยันรหัสผ่านไม่ตรงกัน');
+        return;
+      }
+      setLocalError('');
+      onEmailSignUp(cleanEmail, password, displayName.trim());
+      return;
+    }
+
+    if (!password) {
+      setLocalError('กรุณากรอกรหัสผ่าน');
+      return;
+    }
+    setLocalError('');
+    onEmailSignIn(cleanEmail, password);
+  };
+
+  const activeError = localError || error;
+
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf7f8] px-4 py-10 text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2]">
-      <div className="w-full max-w-md rounded-3xl border border-[#eae0e4] bg-white p-7 shadow-[0_20px_50px_-24px_rgba(47,28,36,0.18)] dark:border-[#2e2228] dark:bg-[#1c1519] sm:p-8">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf7f8] px-4 py-8 text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2]">
+      <div className="w-full max-w-md rounded-3xl border border-[#eae0e4] bg-white p-6 shadow-[0_20px_50px_-24px_rgba(47,28,36,0.18)] dark:border-[#2e2228] dark:bg-[#1c1519] sm:p-8">
         <div className="flex flex-col items-center text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-md shadow-[#8e3b5b]/30 ring-1 ring-inset ring-white/15 dark:from-[#b4587a] dark:to-[#8e3b5b]">
             <Landmark className="h-7 w-7" />
@@ -42,42 +113,217 @@ export function WelcomeLoginView({
           <h1 className="mt-4 text-xl font-bold tracking-tight text-[#2f1c24] dark:text-white">
             ระบบบัญชีรายรับ-รายจ่ายวัด
           </h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-[#6f5761] dark:text-[#cbb3bd]">
-            เข้าสู่ระบบด้วยบัญชี Google เพื่อสมัครขอใช้งานสำหรับวัดของคุณ บันทึกบัญชีออนไลน์แยกแต่ละวัด หรือเข้าจัดการคำขอสำหรับผู้ดูแลระบบ
+          <p className="mt-1 text-xs leading-relaxed text-[#6f5761] dark:text-[#cbb3bd] sm:text-sm">
+            เข้าสู่ระบบหรือสมัครใช้งานด้วยอีเมลใดก็ได้ (ไม่จำเป็นต้องใช้ Google) หรือเลือกบัญชี Google
           </p>
         </div>
 
-        {error && (
-          <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-            {error}
-          </div>
-        )}
-
-        <div className="mt-6 space-y-3">
+        {/* Mode Switcher */}
+        <div className="mt-5 grid grid-cols-2 rounded-2xl bg-[#f5eef1] p-1 dark:bg-[#271e23]">
           <button
             type="button"
             disabled={loading}
-            onClick={onSignIn}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#9e4568] to-[#742845] px-5 text-sm font-semibold text-white shadow-sm shadow-[#8e3b5b]/25 transition-all hover:from-[#8e3b5b] hover:to-[#65203b] active:scale-[0.99] disabled:opacity-60 dark:from-[#b4587a] dark:to-[#8e3b5b]"
+            onClick={() => switchMode('login')}
+            className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all sm:text-sm ${
+              mode !== 'signup'
+                ? 'bg-white text-[#6f2541] shadow-sm dark:bg-[#1c1519] dark:text-[#f6b8cd]'
+                : 'text-[#7a5b68] hover:text-[#2f1c24] dark:text-[#b496a2] dark:hover:text-white'
+            }`}
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-            <span>{loading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วยบัญชี Google'}</span>
+            เข้าสู่ระบบ
           </button>
-
           <button
             type="button"
-            onClick={onContinueOffline}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-[#e3d7dc] bg-[#faf6f8] px-4 text-xs font-semibold text-[#5e444f] transition-colors hover:bg-[#f2e9ed] dark:border-[#3a2b32] dark:bg-[#241b20] dark:text-[#d5bdc7] dark:hover:bg-[#2e2228]"
+            disabled={loading}
+            onClick={() => switchMode('signup')}
+            className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all sm:text-sm ${
+              mode === 'signup'
+                ? 'bg-white text-[#6f2541] shadow-sm dark:bg-[#1c1519] dark:text-[#f6b8cd]'
+                : 'text-[#7a5b68] hover:text-[#2f1c24] dark:text-[#b496a2] dark:hover:text-white'
+            }`}
           >
-            <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            <span>ใช้งานแบบออฟไลน์ในเครื่องนี้ต่อ</span>
+            สมัครขอใช้งาน
           </button>
         </div>
 
-        <div className="mt-6 border-t border-[#f0e7ea] pt-4 text-center text-[11px] leading-relaxed text-[#7a5b68] dark:border-[#2a1f25] dark:text-[#b496a2]">
+        {activeError && (
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+            {activeError}
+          </div>
+        )}
+
+        {notice && !activeError && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleFormSubmit} className="mt-4 space-y-3.5">
+          {mode === 'signup' && (
+            <div>
+              <label
+                htmlFor="auth-display-name"
+                className="mb-1 block text-xs font-semibold text-[#5e444f] dark:text-[#d5bdc7]"
+              >
+                ชื่อผู้ติดต่อ / ไวยาวัจกร
+              </label>
+              <input
+                id="auth-display-name"
+                type="text"
+                autoComplete="name"
+                maxLength={120}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="เช่น นายสมชาย ใจดี หรือ พระมหา..."
+                className="min-h-[44px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3.5 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+              />
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="auth-email"
+              className="mb-1 block text-xs font-semibold text-[#5e444f] dark:text-[#d5bdc7]"
+            >
+              อีเมล (ใช้ได้ทุกอีเมล เช่น Hotmail / Outlook / Gmail / Yahoo)
+            </label>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9a7b88] dark:text-[#8f717d]" />
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                maxLength={200}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="example@hotmail.com"
+                className="min-h-[44px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] pl-10 pr-3.5 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+              />
+            </div>
+          </div>
+
+          {mode !== 'reset' && (
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="auth-password"
+                  className="text-xs font-semibold text-[#5e444f] dark:text-[#d5bdc7]"
+                >
+                  รหัสผ่าน {mode === 'signup' && <span className="font-normal">(อย่างน้อย 6 ตัวอักษร)</span>}
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reset')}
+                    className="text-[11px] font-semibold text-[#8e3b5b] hover:underline dark:text-[#f6b8cd]"
+                  >
+                    ลืมรหัสผ่าน?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="กรอกรหัสผ่าน"
+                  className="min-h-[44px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] pl-3.5 pr-10 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#7a5b68] hover:bg-[#efe6ea] dark:text-[#bfa3ae] dark:hover:bg-[#3a2b32]"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === 'signup' && (
+            <div>
+              <label
+                htmlFor="auth-confirm-password"
+                className="mb-1 block text-xs font-semibold text-[#5e444f] dark:text-[#d5bdc7]"
+              >
+                ยืนยันรหัสผ่านอีกครั้ง
+              </label>
+              <input
+                id="auth-confirm-password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="กรอกรหัสผ่านซ้ำอีกครั้ง"
+                className="min-h-[44px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3.5 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
+              />
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#9e4568] to-[#742845] px-5 text-sm font-semibold text-white shadow-sm shadow-[#8e3b5b]/25 transition-all hover:from-[#8e3b5b] hover:to-[#65203b] active:scale-[0.99] disabled:opacity-60 dark:from-[#b4587a] dark:to-[#8e3b5b]"
+          >
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : mode === 'signup' ? (
+              <UserPlus className="h-4 w-4" />
+            ) : mode === 'reset' ? (
+              <KeyRound className="h-4 w-4" />
+            ) : (
+              <LogIn className="h-4 w-4" />
+            )}
+            <span>
+              {loading
+                ? 'กำลังดำเนินการ...'
+                : mode === 'signup'
+                  ? 'สร้างบัญชีและส่งลิงก์ยืนยันอีเมล'
+                  : mode === 'reset'
+                    ? 'ส่งลิงก์ตั้งรหัสผ่านใหม่'
+                    : 'เข้าสู่ระบบด้วยอีเมล'}
+            </span>
+          </button>
+
+          {mode === 'reset' && (
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className="w-full py-1 text-center text-xs font-medium text-[#7a5b68] hover:text-[#2f1c24] dark:text-[#b496a2] dark:hover:text-white"
+            >
+              ← กลับไปหน้าเข้าสู่ระบบ
+            </button>
+          )}
+        </form>
+
+        <div className="my-4 flex items-center gap-3">
+          <div className="h-px flex-1 bg-[#efe5e9] dark:bg-[#2e2228]" />
+          <span className="text-[11px] font-medium text-[#8a6c78] dark:text-[#a68995]">หรือ</span>
+          <div className="h-px flex-1 bg-[#efe5e9] dark:bg-[#2e2228]" />
+        </div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onGoogleSignIn}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-2xl border border-[#dfd2d7] bg-white px-4 text-sm font-semibold text-[#3f2932] transition-colors hover:bg-[#f9f4f6] disabled:opacity-60 dark:border-[#3d2d34] dark:bg-[#241b20] dark:text-[#f2e2e8] dark:hover:bg-[#2e2228]"
+          >
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#f3e9ed] text-[12px] font-bold text-[#7d2e4c] dark:bg-[#3a2831] dark:text-[#f6b8cd]">
+              G
+            </span>
+            <span>เข้าสู่ระบบด้วยบัญชี Google</span>
+          </button>
+        </div>
+
+        <div className="mt-5 border-t border-[#f0e7ea] pt-4 text-center text-[11px] leading-relaxed text-[#7a5b68] dark:border-[#2a1f25] dark:text-[#b496a2]">
           <p className="inline-flex items-center justify-center gap-1.5 font-medium">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            วัดใหม่จะต้องได้รับการอนุมัติจากผู้ดูแลก่อนเข้าใช้งานออนไลน์
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            วัดใหม่จะต้องได้รับการอนุมัติจากผู้ดูแลก่อนเข้าใช้งานระบบบัญชี
           </p>
           {developer.name.trim() && (
             <p className="mt-1.5">
@@ -85,6 +331,119 @@ export function WelcomeLoginView({
               {developer.contact.trim() ? ` · ${developer.contact.trim()}` : ''}
             </p>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface VerifyEmailViewProps {
+  user: User;
+  checking: boolean;
+  resending: boolean;
+  error: string;
+  notice: string;
+  onCheckVerified: () => void;
+  onResendEmail: () => void;
+  onSignOut: () => void;
+}
+
+export function VerifyEmailView({
+  user,
+  checking,
+  resending,
+  error,
+  notice,
+  onCheckVerified,
+  onResendEmail,
+  onSignOut,
+}: VerifyEmailViewProps) {
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [cooldown]);
+
+  const handleResend = () => {
+    if (cooldown > 0 || resending) return;
+    onResendEmail();
+    setCooldown(60);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf7f8] px-4 py-10 text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2]">
+      <div className="w-full max-w-md rounded-3xl border border-[#eae0e4] bg-white p-6 shadow-[0_20px_50px_-24px_rgba(47,28,36,0.18)] dark:border-[#2e2228] dark:bg-[#1c1519] sm:p-7">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f6e8ee] text-[#8e3b5b] dark:bg-[#35212a] dark:text-[#f6b8cd]">
+            <MailCheck className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-lg font-bold text-[#2f1c24] dark:text-white">
+            กรุณายืนยันอีเมลก่อนกรอกข้อมูลวัด
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#6f5761] dark:text-[#cbb3bd]">
+            ระบบได้ส่งลิงก์ยืนยันไปยัง
+            <span className="mt-1 block break-all font-semibold text-[#2f1c24] dark:text-white">
+              {user.email}
+            </span>
+          </p>
+        </div>
+
+        <ol className="mt-5 space-y-2 rounded-2xl bg-[#f7f2f4] p-4 text-xs leading-relaxed text-[#5e444f] dark:bg-[#241b20] dark:text-[#d5bdc7]">
+          <li>1. เปิดกล่องข้อความอีเมลของคุณ (ตรวจในโฟลเดอร์ Spam / อีเมลขยะ ด้วยครับ)</li>
+          <li>2. กดลิงก์ยืนยันอีเมลในจดหมาย</li>
+          <li>3. กลับมาหน้านี้แล้วกดปุ่ม <strong>“ฉันยืนยันอีเมลแล้ว”</strong> เพื่อกรอกข้อมูลสมัครวัด</li>
+        </ol>
+
+        {error && (
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+            {error}
+          </div>
+        )}
+
+        {notice && !error && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        <div className="mt-5 space-y-2.5">
+          <button
+            type="button"
+            disabled={checking}
+            onClick={onCheckVerified}
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#9e4568] to-[#742845] px-4 text-sm font-semibold text-white shadow-sm hover:from-[#8e3b5b] hover:to-[#65203b] disabled:opacity-60 dark:from-[#b4587a] dark:to-[#8e3b5b]"
+          >
+            {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            <span>{checking ? 'กำลังตรวจสอบ...' : 'ฉันยืนยันอีเมลแล้ว · ดำเนินการต่อ'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={resending || cooldown > 0}
+            onClick={handleResend}
+            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#e3d7dc] bg-white px-4 text-xs font-semibold text-[#5e444f] hover:bg-[#f7f2f4] disabled:opacity-60 dark:border-[#3a2b32] dark:bg-[#241b20] dark:text-[#d5bdc7]"
+          >
+            {resending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+            <span>
+              {cooldown > 0
+                ? `ส่งลิงก์ยืนยันอีกครั้งได้ใน ${cooldown} วินาที`
+                : 'ส่งลิงก์ยืนยันอีเมลอีกครั้ง'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-medium text-[#7a5b68] hover:bg-[#f6eef1] dark:text-[#cbb3bd] dark:hover:bg-[#2a1f24]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>ออกจากระบบ / เปลี่ยนอีเมล</span>
+          </button>
         </div>
       </div>
     </div>
@@ -278,7 +637,6 @@ interface PendingStatusViewProps {
   developer: DeveloperInfo;
   onEdit: () => void;
   onSignOut: () => void;
-  onContinueOffline: () => void;
 }
 
 export function PendingStatusView({
@@ -286,7 +644,6 @@ export function PendingStatusView({
   developer,
   onEdit,
   onSignOut,
-  onContinueOffline,
 }: PendingStatusViewProps) {
   const isRejected = registration.status === 'rejected';
   const isSuspended = registration.status === 'suspended';
@@ -375,19 +732,11 @@ export function PendingStatusView({
           )}
           <button
             type="button"
-            onClick={onContinueOffline}
-            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#e3d7dc] bg-white px-4 text-xs font-semibold text-[#5e444f] hover:bg-[#f7f2f4] dark:border-[#3a2b32] dark:bg-[#241b20] dark:text-[#d5bdc7]"
-          >
-            <WifiOff className="h-3.5 w-3.5" />
-            <span>ใช้งานข้อมูลออฟไลน์ในเครื่องนี้ชั่วคราว</span>
-          </button>
-          <button
-            type="button"
             onClick={onSignOut}
             className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-medium text-[#7a5b68] hover:bg-[#f6eef1] dark:text-[#cbb3bd] dark:hover:bg-[#2a1f24]"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>ออกจากระบบ / สลับบัญชี Google</span>
+            <span>ออกจากระบบ / สลับบัญชี</span>
           </button>
         </div>
 
