@@ -10,9 +10,13 @@ import {
 import type { AccountingStore, BackupSnapshot, TempleData } from '../types/accounting';
 import {
   downloadTextFile,
+  estimateUtf8Bytes,
   exportTransactionsCsv,
   flattenTransactions,
   formatMoney,
+  MAX_SNAPSHOTS_PER_TEMPLE,
+  WORKSPACE_LIMIT_BYTES,
+  WORKSPACE_WARN_BYTES,
 } from '../utils/accounting';
 
 interface BackupViewProps {
@@ -34,6 +38,11 @@ export function BackupView({
 }: BackupViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const backups = temple.backups || [];
+  const usedBytes = estimateUtf8Bytes(JSON.stringify(store)) + 2048;
+  const usedKb = Math.max(1, Math.round(usedBytes / 1024));
+  const limitKb = Math.round(WORKSPACE_LIMIT_BYTES / 1024);
+  const isNearLimit = usedBytes >= WORKSPACE_WARN_BYTES;
+  const isOverLimit = usedBytes > WORKSPACE_LIMIT_BYTES;
 
   const handleExportTempleJson = () => {
     downloadTextFile(
@@ -139,7 +148,23 @@ export function BackupView({
               จุดสำรองรายเดือน (Snapshots)
             </h2>
             <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">
-              บันทึกสถานะบัญชีงวดปัจจุบันพร้อมรหัสตรวจสอบ SHA-256
+              บันทึกสถานะบัญชีเดือนปัจจุบันพร้อมรหัสตรวจสอบ SHA-256 (เก็บสูงสุด {MAX_SNAPSHOTS_PER_TEMPLE} จุดล่าสุด)
+            </p>
+            <p
+              className={`mt-1 text-[11px] font-medium tabular-nums ${
+                isOverLimit
+                  ? 'text-rose-700 dark:text-rose-300'
+                  : isNearLimit
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-[#7d5e6b] dark:text-[#bfa3ae]'
+              }`}
+            >
+              พื้นที่ข้อมูลคลาวด์โดยประมาณ: {usedKb.toLocaleString('th-TH')} / {limitKb.toLocaleString('th-TH')} KB
+              {isOverLimit
+                ? ' · เกินขีดจำกัด กรุณาลบ Snapshot เก่าหรือสำรองเป็นไฟล์ .json'
+                : isNearLimit
+                  ? ' · ใกล้เต็ม แนะนำดาวน์โหลดไฟล์ .json และลบ Snapshot เก่า'
+                  : ''}
             </p>
           </div>
           <button
@@ -148,13 +173,13 @@ export function BackupView({
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-600"
           >
             <Plus className="h-4 w-4" />
-            สำรองงวดนี้
+            สำรองเดือนนี้
           </button>
         </div>
 
         {backups.length === 0 ? (
           <div className="py-12 text-center text-sm text-[#6f5761] dark:text-[#cbb3bd]">
-            ยังไม่มี Snapshot สำรองข้อมูลรายเดือน กดปุ่ม &ldquo;สำรองงวดนี้&rdquo; เพื่อสร้างจุดบันทึกแรก
+            ยังไม่มี Snapshot สำรองข้อมูลรายเดือน กดปุ่ม &ldquo;สำรองเดือนนี้&rdquo; เพื่อสร้างจุดบันทึกแรก
           </div>
         ) : (
           <div className="mt-4 space-y-2.5">

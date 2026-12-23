@@ -9,7 +9,6 @@ import {
   Code2,
   Database,
   FileText,
-  Landmark,
   LayoutDashboard,
   List,
   Loader2,
@@ -38,7 +37,7 @@ import {
 import { BackupView } from './components/BackupView';
 import { DashboardView } from './components/DashboardView';
 import { EntriesView } from './components/EntriesView';
-import { BankModal, ConfirmModal, DeveloperModal, TempleModal, YearModal } from './components/Modals';
+import { BankModal, ConfirmModal, DeveloperModal, TempleModal } from './components/Modals';
 import { OfficialLedgerSheet, OfficialReportSheet } from './components/OfficialForms';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import { SettingsView } from './components/SettingsView';
@@ -48,6 +47,7 @@ import {
   checkIsAdmin,
   deleteRegistration,
   formatAccountIdentifier,
+  CloudConflictError,
   formatAuthError,
   isQuotaError,
   isSyntheticEmail,
@@ -65,6 +65,7 @@ import {
   subscribeAllRegistrations,
   subscribeOwnRegistration,
   updateOwnRegistration,
+  WorkspaceTooLargeError,
   type RegistrationFormInput,
 } from './lib/firebase';
 import type {
@@ -98,11 +99,13 @@ import {
   getPeriodKey,
   getPrevPeriodMeta,
   loadStore,
+  MAX_SNAPSHOTS_PER_TEMPLE,
   normalizeTemplePeriods,
   saveStore,
   STORAGE_KEY,
   THAI_MONTHS,
   THEME_KEY,
+  WORKSPACE_WARN_BYTES,
 } from './utils/accounting';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
@@ -184,11 +187,19 @@ export default function App() {
   const [allRegistrations, setAllRegistrations] = useState<TempleRegistration[]>([]);
   const [regsLoading, setRegsLoading] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
-  const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
   const cloudExistsRef = useRef(false);
   const skipNextCloudSaveRef = useRef(false);
   const cloudSaveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef(false);
+  const storeRef = useRef<AccountingStore>(store);
+  const lastRemoteUpdatedAtMsRef = useRef<number | null>(null);
+  const sizeWarnedRef = useRef(false);
   const loadedCloudUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    storeRef.current = store;
+  }, [store]);
 
   // Mobile drawers
   const [mobileFormsOpen, setMobileFormsOpen] = useState(false);
@@ -211,7 +222,6 @@ export default function App() {
   const [bankOpen, setBankOpen] = useState(false);
   const [editingBank, setEditingBank] = useState<BankAccount | null>(null);
   const [templeOpen, setTempleOpen] = useState(false);
-  const [yearOpen, setYearOpen] = useState(false);
   const [developerOpen, setDeveloperOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [printingAllBanks, setPrintingAllBanks] = useState(false);
@@ -326,15 +336,17 @@ export default function App() {
         if (cancelled) return;
         if (remote) {
           cloudExistsRef.current = true;
+          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+          pendingSaveRef.current = false;
           skipNextCloudSaveRef.current = true;
-          const normalized = remote.temples.map((t) => normalizeTemplePeriods(t));
-          const activeId = normalized.some((t) => t.id === remote.activeTempleId)
-            ? remote.activeTempleId
+          const normalized = remote.store.temples.map((t) => normalizeTemplePeriods(t));
+          const activeId = normalized.some((t) => t.id === remote.store.activeTempleId)
+            ? remote.store.activeTempleId
             : normalized[0].id;
           setStore({
             activeTempleId: activeId,
             temples: normalized,
-            developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.developer || {}) },
+            developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.store.developer || {}) },
           });
           setCloudReady(true);
           setCloudStatus('saved');
@@ -357,9 +369,11 @@ export default function App() {
               : loadStore();
           skipNextCloudSaveRef.current = true;
           setStore(seedStore);
-          await saveCloudWorkspace(user.uid, seedStore, true);
+          const savedMeta = await saveCloudWorkspace(user.uid, seedStore, true, null);
           if (!cancelled) {
             cloudExistsRef.current = true;
+            lastRemoteUpdatedAtMsRef.current = savedMeta.updatedAtMs;
+            pendingSaveRef.current = false;
             setCloudReady(true);
             setCloudStatus('saved');
           }
@@ -386,32 +400,17 @@ export default function App() {
     saveStore(store);
   }, [store, authReady, user, isApprovedAccount, cloudReady]);
 
-  // Debounced cloud save for approved accounts & admin (>= 1.5s)
+  // Warn before closing tab if a cloud save is still pending
   useEffect(() => {
-    if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
-    if (skipNextCloudSaveRef.current) {
-      skipNextCloudSaveRef.current = false;
-      return;
-    }
-    if (cloudSaveTimerRef.current) {
-      window.clearTimeout(cloudSaveTimerRef.current);
-    }
-    setCloudStatus('saving');
-    cloudSaveTimerRef.current = window.setTimeout(async () => {
-      try {
-        await saveCloudWorkspace(user.uid, store, !cloudExistsRef.current);
-        cloudExistsRef.current = true;
-        setCloudStatus('saved');
-      } catch {
-        setCloudStatus('error');
-      }
-    }, 1500);
-    return () => {
-      if (cloudSaveTimerRef.current) {
-        window.clearTimeout(cloudSaveTimerRef.current);
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (pendingSaveRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     };
-  }, [store, authReady, user, isApprovedAccount, cloudReady]);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
 
   const showToast = useCallback((msg: string, duration = 3000) => {
     if (toastTimerRef.current) {
@@ -424,6 +423,89 @@ export default function App() {
       toastTimerRef.current = null;
     }, duration);
   }, []);
+
+  // Debounced cloud save for approved accounts & admin (>= 1.5s)
+  useEffect(() => {
+    if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+    if (cloudSaveTimerRef.current) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+    }
+    pendingSaveRef.current = true;
+    setCloudStatus('saving');
+    cloudSaveTimerRef.current = window.setTimeout(async () => {
+      cloudSaveTimerRef.current = null;
+      try {
+        const result = await saveCloudWorkspace(
+          user.uid,
+          storeRef.current,
+          !cloudExistsRef.current,
+          lastRemoteUpdatedAtMsRef.current
+        );
+        cloudExistsRef.current = true;
+        lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
+        pendingSaveRef.current = false;
+        setCloudStatus('saved');
+        if (result.sizeBytes >= WORKSPACE_WARN_BYTES && !sizeWarnedRef.current) {
+          sizeWarnedRef.current = true;
+          showToast(
+            `พื้นที่ข้อมูลคลาวด์ใกล้เต็ม (${Math.round(result.sizeBytes / 1024)} KB) แนะนำสำรองไฟล์ .json และลบ Snapshot เก่าครับ`,
+            6000
+          );
+        }
+      } catch (err) {
+        if (err instanceof CloudConflictError) {
+          setCloudStatus('conflict');
+          setConfirmState({
+            title: 'พบข้อมูลใหม่กว่าจากอุปกรณ์อื่น',
+            message:
+              'บัญชีนี้มีการบันทึกข้อมูลจากอีกเครื่องหนึ่งแล้ว เพื่อป้องกันการบันทึกทับข้อมูลล่าสุด ต้องการโหลดข้อมูลล่าสุดจากคลาวด์หรือไม่?',
+            confirmLabel: 'โหลดข้อมูลล่าสุด',
+            tone: 'primary',
+            onConfirm: () => {
+              void (async () => {
+                try {
+                  const latest = await loadCloudWorkspace(user.uid);
+                  if (latest) {
+                    cloudExistsRef.current = true;
+                    lastRemoteUpdatedAtMsRef.current = latest.updatedAtMs;
+                    pendingSaveRef.current = false;
+                    skipNextCloudSaveRef.current = true;
+                    const normalized = latest.store.temples.map((t) => normalizeTemplePeriods(t));
+                    const activeId = normalized.some((t) => t.id === latest.store.activeTempleId)
+                      ? latest.store.activeTempleId
+                      : normalized[0].id;
+                    setStore({
+                      activeTempleId: activeId,
+                      temples: normalized,
+                      developer: { ...DEFAULT_DEVELOPER_INFO, ...(latest.store.developer || {}) },
+                    });
+                    setCloudStatus('saved');
+                    showToast('โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว');
+                  }
+                } catch {
+                  showToast('ไม่สามารถโหลดข้อมูลล่าสุดได้ กรุณาตรวจสอบอินเทอร์เน็ตครับ');
+                }
+              })();
+            },
+          });
+        } else if (err instanceof WorkspaceTooLargeError) {
+          setCloudStatus('error');
+          showToast(err.message, 7000);
+        } else {
+          setCloudStatus('error');
+        }
+      }
+    }, 1500);
+    return () => {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+    };
+  }, [store, authReady, user, isApprovedAccount, cloudReady, showToast]);
 
   const applyThemeMode = useCallback(
     (next: ThemeMode) => {
@@ -615,7 +697,7 @@ export default function App() {
   const openNewTx = useCallback(
     (category: TransactionCategory = 'cash_income', bankId = '') => {
       if (periodClosed) {
-        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนบันทึกรายการ');
+        showToast('เดือนนี้ปิดเดือนแล้ว กรุณาปลดล็อกเดือนก่อนบันทึกรายการ');
         return;
       }
       setTxEditing(null);
@@ -630,7 +712,7 @@ export default function App() {
   const openEditTx = useCallback(
     (src: 'cash' | 'bank', bankId: string, item: TransactionItem) => {
       if (periodClosed) {
-        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนแก้ไขรายการ');
+        showToast('เดือนนี้ปิดเดือนแล้ว กรุณาปลดล็อกเดือนก่อนแก้ไขรายการ');
         return;
       }
       const cat: TransactionCategory =
@@ -660,7 +742,7 @@ export default function App() {
   const openDuplicateTx = useCallback(
     (tx: FlattenedTransaction) => {
       if (periodClosed) {
-        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนบันทึกรายการ');
+        showToast('เดือนนี้ปิดเดือนแล้ว กรุณาปลดล็อกเดือนก่อนบันทึกรายการ');
         return;
       }
       const cat: TransactionCategory =
@@ -690,7 +772,7 @@ export default function App() {
   const handleDeleteTx = useCallback(
     (src: 'cash' | 'bank', bankId: string, item: TransactionItem) => {
       if (periodClosed) {
-        showToast('งวดเดือนนี้ปิดงวดแล้ว กรุณาปลดล็อกงวดก่อนลบรายการ');
+        showToast('เดือนนี้ปิดเดือนแล้ว กรุณาปลดล็อกเดือนก่อนลบรายการ');
         return;
       }
       setConfirmState({
@@ -731,6 +813,8 @@ export default function App() {
         const bankIdx = nextBanks.findIndex((b) => b.id === targetBankId);
 
         if (editing) {
+          const samePeriod =
+            payload.month === p.settings.month && String(payload.year) === String(p.settings.year);
           if (editing.source === 'cash') {
             nextCash = nextCash.filter((x) => x.id !== editing.id);
           } else {
@@ -748,12 +832,90 @@ export default function App() {
             receipt: payload.receipt,
             amount: payload.amount,
           };
-          if (payload.category.startsWith('cash_')) {
-            nextCash.push(updatedItem);
-          } else if (bankIdx >= 0) {
-            nextBanks[bankIdx].items.push(updatedItem);
+
+          if (samePeriod) {
+            if (payload.category.startsWith('cash_')) {
+              nextCash.push(updatedItem);
+            } else if (bankIdx >= 0) {
+              nextBanks[bankIdx].items.push(updatedItem);
+            }
+            return { ...p, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
           }
-          return { ...p, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
+
+          // Cross-month edit: remove old item from current period, move updated item into target period,
+          // and cascade balances from whichever period is earlier.
+          const currentKey = getPeriodKey(p.settings.month, p.settings.year);
+          const targetKey = getPeriodKey(payload.month, payload.year);
+          const nextPeriods = { ...p.periods };
+          nextPeriods[currentKey] = {
+            ...(nextPeriods[currentKey] || createPeriodRecord(p.settings.month, p.settings.year)),
+            key: currentKey,
+            month: p.settings.month,
+            year: String(p.settings.year),
+            openingCash: Number(p.cash.carryForward || 0),
+            openingBanks: Object.fromEntries(nextBanks.map((b) => [b.id, Number(b.carryForward || 0)])),
+            cashItems: nextCash,
+            bankItems: Object.fromEntries(nextBanks.map((b) => [b.id, [...b.items]])),
+          };
+
+          const targetRec =
+            nextPeriods[targetKey] ||
+            createPeriodRecord(
+              payload.month,
+              payload.year,
+              0,
+              nextBanks.map((b) => ({ id: b.id, opening: 0 })),
+              [],
+              {},
+              false
+            );
+          const targetCashItems = Array.isArray(targetRec.cashItems) ? [...targetRec.cashItems] : [];
+          const targetBanks = nextBanks.map((b) => ({
+            ...b,
+            carryForward: Number(targetRec.openingBanks?.[b.id] ?? 0),
+            items: Array.isArray(targetRec.bankItems?.[b.id]) ? [...targetRec.bankItems[b.id]] : [],
+          }));
+
+          if (payload.category.startsWith('cash_')) {
+            targetCashItems.push(updatedItem);
+          } else {
+            const tbIdx = targetBanks.findIndex((b) => b.id === targetBankId);
+            if (tbIdx >= 0) {
+              targetBanks[tbIdx].items.push(updatedItem);
+            }
+          }
+
+          nextPeriods[targetKey] = {
+            ...targetRec,
+            key: targetKey,
+            month: payload.month,
+            year: String(payload.year),
+            openingCash: Number(targetRec.openingCash ?? 0),
+            openingBanks: Object.fromEntries(targetBanks.map((b) => [b.id, Number(b.carryForward || 0)])),
+            cashItems: targetCashItems,
+            bankItems: Object.fromEntries(targetBanks.map((b) => [b.id, [...b.items]])),
+          };
+
+          const earliestKey = currentKey < targetKey ? currentKey : targetKey;
+          const cascadedPeriods = cascadeCarryForwardFromPeriod(
+            nextPeriods,
+            earliestKey,
+            targetBanks.map((b) => b.id)
+          ).periods;
+          const finalTarget = cascadedPeriods[targetKey] || nextPeriods[targetKey];
+
+          return {
+            ...p,
+            years: Array.from(new Set([...(p.years || []), String(payload.year)])),
+            settings: { ...p.settings, month: payload.month, year: String(payload.year) },
+            cash: { carryForward: Number(finalTarget.openingCash ?? 0), items: [...(finalTarget.cashItems || [])] },
+            banks: targetBanks.map((b) => ({
+              ...b,
+              carryForward: Number(finalTarget.openingBanks?.[b.id] ?? 0),
+              items: Array.isArray(finalTarget.bankItems?.[b.id]) ? [...finalTarget.bankItems[b.id]] : [],
+            })),
+            periods: cascadedPeriods,
+          };
         }
 
         const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -948,11 +1110,11 @@ export default function App() {
     const alreadyExists = Boolean(temple.periods?.[nextMeta.key]);
 
     setConfirmState({
-      title: 'ปิดงวดและยกยอดไปเดือนถัดไป',
+      title: 'ปิดเดือนและยกยอดไปเดือนถัดไป',
       message: alreadyExists
-        ? `งวด ${nextMeta.month} พ.ศ. ${nextMeta.year} มีอยู่แล้ว ระบบจะเก็บรายการเดิมไว้ อัปเดตยอดยกมาให้ตรงกับยอดคงเหลือ ${formatMoney(grandTotal)} บาท และทำเครื่องหมายปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} ใช่หรือไม่?`
-        : `ยืนยันปิดงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} และยกยอดคงเหลือ (เงินสด ${formatMoney(cashLedger.balance)} บาท + ธนาคาร ${formatMoney(totalBankBalance)} บาท = ${formatMoney(grandTotal)} บาท) ไปเป็นยอดยกมาของ ${nextMeta.month} พ.ศ. ${nextMeta.year} ใช่หรือไม่?`,
-      confirmLabel: 'ยืนยันปิดงวดและยกยอด',
+        ? `เดือน ${nextMeta.month} พ.ศ. ${nextMeta.year} มีอยู่แล้ว ระบบจะเก็บรายการเดิมไว้ อัปเดตยอดยกมาให้ตรงกับยอดคงเหลือ ${formatMoney(grandTotal)} บาท และทำเครื่องหมายปิดเดือน ${temple.settings.month} พ.ศ. ${temple.settings.year} ใช่หรือไม่?`
+        : `ยืนยันปิดเดือน ${temple.settings.month} พ.ศ. ${temple.settings.year} และยกยอดคงเหลือ (เงินสด ${formatMoney(cashLedger.balance)} บาท + ธนาคาร ${formatMoney(totalBankBalance)} บาท = ${formatMoney(grandTotal)} บาท) ไปเป็นยอดยกมาของ ${nextMeta.month} พ.ศ. ${nextMeta.year} ใช่หรือไม่?`,
+      confirmLabel: 'ยืนยันปิดเดือนและยกยอด',
       tone: 'primary',
       onConfirm: () => {
         updateActiveTemple((p) => {
@@ -1010,7 +1172,7 @@ export default function App() {
             periods: updatedPeriods,
           };
         });
-        showToast(`ปิดงวดและยกยอดไป ${nextMeta.month} พ.ศ. ${nextMeta.year} เรียบร้อยแล้ว`);
+        showToast(`ปิดเดือนและยกยอดไป ${nextMeta.month} พ.ศ. ${nextMeta.year} เรียบร้อยแล้ว`);
       },
     });
   }, [temple, nextMeta, updateActiveTemple, showToast]);
@@ -1030,8 +1192,8 @@ export default function App() {
     });
     showToast(
       periodClosed
-        ? `ปลดล็อกงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว`
-        : `ล็อกงวด ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว`
+        ? `ปลดล็อกเดือน ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว`
+        : `ล็อกเดือน ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว`
     );
   }, [periodClosed, showToast, temple.settings.month, temple.settings.year, updateActiveTemple]);
 
@@ -1067,16 +1229,27 @@ export default function App() {
       const b = temple.banks.find((x) => x.id === bankId);
       setConfirmState({
         title: 'ยืนยันการลบบัญชีธนาคาร',
-        message: `ต้องการลบบัญชี ธ.${b?.name || ''} (${b?.accountNo || ''}) และรายการทั้งหมดในบัญชีนี้ใช่หรือไม่?`,
+        message: `ต้องการลบบัญชี ธ.${b?.name || ''} (${b?.accountNo || ''}) และรายการทั้งหมดของบัญชีนี้ในทุกเดือนใช่หรือไม่?`,
         confirmLabel: 'ยืนยันลบบัญชี',
         tone: 'danger',
         onConfirm: () => {
           updateActiveTemple((p) => {
             if (p.banks.length <= 1) return p;
             const nextBanks = p.banks.filter((x) => x.id !== bankId);
+            // Clean up orphaned bank entries from all historical periods to save cloud space
+            const cleanedPeriods = Object.fromEntries(
+              Object.entries(p.periods || {}).map(([k, rec]) => {
+                const nextOpeningBanks = { ...(rec.openingBanks || {}) };
+                const nextBankItems = { ...(rec.bankItems || {}) };
+                delete nextOpeningBanks[bankId];
+                delete nextBankItems[bankId];
+                return [k, { ...rec, openingBanks: nextOpeningBanks, bankItems: nextBankItems }];
+              })
+            );
             return {
               ...p,
               banks: nextBanks,
+              periods: cleanedPeriods,
               selectedBankId: p.selectedBankId === bankId ? nextBanks[0].id : p.selectedBankId,
             };
           });
@@ -1106,7 +1279,7 @@ export default function App() {
       id: `snap-${Date.now()}`,
       month: temple.settings.month,
       year: temple.settings.year,
-      backupType: periodClosed ? 'ปิดงวดแล้ว' : 'สำรองระหว่างเดือน',
+      backupType: periodClosed ? 'ปิดเดือนแล้ว' : 'สำรองระหว่างเดือน',
       createdAt: new Date().toLocaleString('th-TH'),
       checksum,
       summary: {
@@ -1118,33 +1291,83 @@ export default function App() {
       snapshot: snapshotBody,
     };
 
+    const existingBackups = temple.backups || [];
+    const prunedCount = Math.max(0, existingBackups.length + 1 - MAX_SNAPSHOTS_PER_TEMPLE);
     updateActiveTemple((p) => ({
       ...p,
-      backups: [newSnapshot, ...(p.backups || [])],
+      backups: [newSnapshot, ...(p.backups || [])].slice(0, MAX_SNAPSHOTS_PER_TEMPLE),
     }));
-    showToast(`สร้าง Snapshot งวด ${temple.settings.month} พ.ศ. ${temple.settings.year} เรียบร้อยแล้ว`);
+    showToast(
+      prunedCount > 0
+        ? `สร้าง Snapshot เดือน ${temple.settings.month} พ.ศ. ${temple.settings.year} แล้ว (ลบจุดเก่าสุด ${prunedCount} จุด เพื่อไม่ให้ไฟล์เต็ม)`
+        : `สร้าง Snapshot เดือน ${temple.settings.month} พ.ศ. ${temple.settings.year} เรียบร้อยแล้ว`
+    );
   }, [temple, periodClosed, updateActiveTemple, showToast]);
 
   const handleRestoreSnapshot = useCallback(
     (bk: BackupSnapshot) => {
+      const targetMonth = bk.snapshot.settings?.month || bk.month;
+      const targetYear = String(bk.snapshot.settings?.year || bk.year);
       setConfirmState({
         title: 'ยืนยันการกู้คืนข้อมูลรายเดือน',
-        message: `ต้องการกู้คืนข้อมูล ${bk.month} พ.ศ. ${bk.year} (ยอดรวม ${formatMoney(bk.summary?.grandTotal || 0)} บาท) ทับข้อมูลปัจจุบันของงวดนี้หรือไม่?`,
+        message: `ต้องการกู้คืนข้อมูล ${targetMonth} พ.ศ. ${targetYear} (ยอดรวม ${formatMoney(bk.summary?.grandTotal || 0)} บาท) ทับเฉพาะเดือนดังกล่าว และปรับยอดยกมาเดือนถัดไปอัตโนมัติใช่หรือไม่?`,
         confirmLabel: 'ยืนยันกู้คืน',
         tone: 'danger',
         onConfirm: () => {
-          updateActiveTemple((p) => ({
-            ...p,
-            settings: {
-              ...p.settings,
-              month: bk.snapshot.settings?.month || p.settings.month,
-              year: bk.snapshot.settings?.year || p.settings.year,
-            },
-            cash: JSON.parse(JSON.stringify(bk.snapshot.cash || p.cash)),
-            banks: JSON.parse(JSON.stringify(bk.snapshot.banks || p.banks)),
-            selectedBankId: bk.snapshot.selectedBankId || p.selectedBankId,
-          }));
-          showToast(`กู้คืนข้อมูล ${bk.month} พ.ศ. ${bk.year} เรียบร้อยแล้ว`);
+          updateActiveTemple((p) => {
+            const currentKey = getPeriodKey(p.settings.month, p.settings.year);
+            const targetKey = getPeriodKey(targetMonth, targetYear);
+            const nextPeriods = { ...p.periods };
+
+            // Preserve currently open period untouched before restoring a different month
+            if (currentKey !== targetKey) {
+              nextPeriods[currentKey] = {
+                ...(nextPeriods[currentKey] || createPeriodRecord(p.settings.month, p.settings.year)),
+                key: currentKey,
+                month: p.settings.month,
+                year: String(p.settings.year),
+                openingCash: Number(p.cash.carryForward || 0),
+                openingBanks: Object.fromEntries(p.banks.map((b) => [b.id, Number(b.carryForward || 0)])),
+                cashItems: [...p.cash.items],
+                bankItems: Object.fromEntries(p.banks.map((b) => [b.id, [...b.items]])),
+              };
+            }
+
+            const restoredCash = JSON.parse(JSON.stringify(bk.snapshot.cash || p.cash));
+            const restoredBanks: BankAccount[] = JSON.parse(JSON.stringify(bk.snapshot.banks || p.banks));
+            const prevTargetRec = nextPeriods[targetKey];
+
+            nextPeriods[targetKey] = {
+              ...(prevTargetRec || createPeriodRecord(targetMonth, targetYear)),
+              key: targetKey,
+              month: targetMonth,
+              year: targetYear,
+              openingCash: Number(restoredCash.carryForward || 0),
+              openingBanks: Object.fromEntries(restoredBanks.map((b) => [b.id, Number(b.carryForward || 0)])),
+              cashItems: Array.isArray(restoredCash.items) ? [...restoredCash.items] : [],
+              bankItems: Object.fromEntries(
+                restoredBanks.map((b) => [b.id, Array.isArray(b.items) ? [...b.items] : []])
+              ),
+            };
+
+            const bankIds = restoredBanks.map((b) => b.id);
+            const cascadedPeriods = cascadeCarryForwardFromPeriod(nextPeriods, targetKey, bankIds).periods;
+
+            return {
+              ...p,
+              years: Array.from(new Set([...(p.years || []), targetYear])),
+              settings: {
+                ...p.settings,
+                month: targetMonth,
+                year: targetYear,
+              },
+              cash: restoredCash,
+              banks: restoredBanks,
+              periods: cascadedPeriods,
+              selectedBankId: bk.snapshot.selectedBankId || p.selectedBankId,
+            };
+          });
+          showToast(`กู้คืนข้อมูล ${targetMonth} พ.ศ. ${targetYear} เรียบร้อยแล้ว`);
         },
       });
     },
@@ -1197,7 +1420,7 @@ export default function App() {
         const normalized = normalizeTemplePeriods({ ...incomingTemple, id: temple.id });
         setConfirmState({
           title: 'ยืนยันการนำเข้าไฟล์สำรอง (.json)',
-          message: `ต้องการนำเข้าข้อมูลของ ${normalized.settings.templeName} (รวมทุกงวดเดือนที่อยู่ในไฟล์) ทับข้อมูลปัจจุบันของวัดนี้หรือไม่?`,
+          message: `ต้องการนำเข้าข้อมูลของ ${normalized.settings.templeName} (รวมทุกเดือนที่อยู่ในไฟล์) ทับข้อมูลปัจจุบันของวัดนี้หรือไม่?`,
           confirmLabel: 'ยืนยันนำเข้า',
           tone: 'danger',
           onConfirm: () => {
@@ -1277,14 +1500,13 @@ export default function App() {
         else if (txOpen) setTxOpen(false);
         else if (bankOpen) setBankOpen(false);
         else if (templeOpen) setTempleOpen(false);
-        else if (yearOpen) setYearOpen(false);
         else if (developerOpen) setDeveloperOpen(false);
         else if (mobileFormsOpen) setMobileFormsOpen(false);
         else if (mobileMoreOpen) setMobileMoreOpen(false);
         return;
       }
 
-      if (inField || txOpen || bankOpen || templeOpen || yearOpen || developerOpen || confirmState) return;
+      if (inField || txOpen || bankOpen || templeOpen || developerOpen || confirmState) return;
 
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
@@ -1299,7 +1521,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, txOpen, bankOpen, templeOpen, yearOpen, developerOpen, confirmState, mobileFormsOpen, mobileMoreOpen, openNewTx]);
+  }, [activeTab, txOpen, bankOpen, templeOpen, developerOpen, confirmState, mobileFormsOpen, mobileMoreOpen, openNewTx]);
 
   const developerInfo: DeveloperInfo = useMemo(
     () => ({ ...DEFAULT_DEVELOPER_INFO, ...(store.developer || {}) }),
@@ -1411,9 +1633,14 @@ export default function App() {
     }
   };
 
-  const handleSignOut = async () => {
+  const performSignOut = async () => {
     try {
       const wasAdmin = isAdmin;
+      pendingSaveRef.current = false;
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+        cloudSaveTimerRef.current = null;
+      }
       await signOutUser();
       if (!wasAdmin) {
         try {
@@ -1428,6 +1655,43 @@ export default function App() {
     } catch {
       showToast('ออกจากระบบไม่สำเร็จ กรุณาลองใหม่');
     }
+  };
+
+  const handleSignOut = async () => {
+    // Flush any pending cloud save before signing out so recent edits are never lost
+    if (user && isApprovedAccount && cloudReady && (pendingSaveRef.current || cloudStatus === 'saving')) {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+        cloudSaveTimerRef.current = null;
+      }
+      try {
+        setCloudStatus('saving');
+        const result = await saveCloudWorkspace(
+          user.uid,
+          storeRef.current,
+          !cloudExistsRef.current,
+          lastRemoteUpdatedAtMsRef.current
+        );
+        cloudExistsRef.current = true;
+        lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
+        pendingSaveRef.current = false;
+        setCloudStatus('saved');
+      } catch (err) {
+        setCloudStatus(err instanceof CloudConflictError ? 'conflict' : 'error');
+        setConfirmState({
+          title: 'มีข้อมูลที่ยังบันทึกขึ้นคลาวด์ไม่สำเร็จ',
+          message:
+            'ข้อมูลล่าสุดยังไม่ได้ส่งขึ้นระบบคลาวด์ (อาจไม่มีอินเทอร์เน็ตหรือมีการแก้ไขชนกันจากอีกเครื่อง) ต้องการออกจากระบบโดยไม่รอซิงก์หรือไม่?',
+          confirmLabel: 'ออกจากระบบเลย',
+          tone: 'danger',
+          onConfirm: () => {
+            void performSignOut();
+          },
+        });
+        return;
+      }
+    }
+    await performSignOut();
   };
 
   const handleSubmitRegistration = async (data: RegistrationFormInput) => {
@@ -1586,8 +1850,8 @@ export default function App() {
       <aside className="no-print hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[264px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[#eae0e4] lg:bg-white lg:dark:border-[#2e2228] lg:dark:bg-[#191317]">
         {/* Brand Header */}
         <div className="flex h-16 items-center gap-3 px-5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-sm shadow-[#8e3b5b]/25 ring-1 ring-inset ring-white/15 dark:from-[#b4587a] dark:to-[#8e3b5b]">
-            <Landmark className="h-[18px] w-[18px]" />
+          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xl shadow-sm shadow-[#8e3b5b]/25 ring-1 ring-[#8e3b5b]/15 dark:ring-white/15">
+            <img src="/pwa-192x192.png" alt="ตราสัญลักษณ์บัญชีวัด" className="h-full w-full object-cover" />
           </div>
           <div className="min-w-0 leading-tight">
             <span className="block truncate text-[15px] font-bold tracking-tight text-[#2f1c24] dark:text-[#faf1f4]">
@@ -1638,14 +1902,14 @@ export default function App() {
 
           <div>
             <div className="mb-1.5 flex items-center justify-between text-[11px]">
-              <span className="font-semibold tracking-wide text-[#7a5b68] dark:text-[#bfa3ae]">งวดบัญชี</span>
+              <span className="font-semibold tracking-wide text-[#7a5b68] dark:text-[#bfa3ae]">เดือนบัญชี</span>
               <span
                 className={`inline-flex items-center gap-1 font-semibold ${
                   periodClosed ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
                 }`}
               >
                 {periodClosed ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-                {periodClosed ? 'ปิดงวดแล้ว' : 'เปิดงวด'}
+                {periodClosed ? 'ปิดเดือนแล้ว' : 'เปิดเดือน'}
               </span>
             </div>
             <div className="flex items-center gap-1">
@@ -1773,7 +2037,7 @@ export default function App() {
             className="flex min-h-[40px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-200/90 bg-amber-50/90 px-3 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/30 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/65"
           >
             <Calendar className="h-3.5 w-3.5 shrink-0" />
-            ปิดงวดและยกยอด
+            ปิดเดือนและยกยอด
           </button>
           <div className="flex items-center gap-2">
             <button
@@ -1782,7 +2046,7 @@ export default function App() {
               className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#f7f2f4] px-3 text-xs font-medium text-[#4f3440] transition-colors hover:bg-[#eee5e9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e3b5b]/30 dark:bg-[#241b20] dark:text-[#e5ccd6] dark:hover:bg-[#30242a]"
             >
               {periodClosed ? <Unlock className="h-3.5 w-3.5 shrink-0" /> : <Lock className="h-3.5 w-3.5 shrink-0" />}
-              {periodClosed ? 'ปลดล็อกงวด' : 'ล็อกงวด'}
+              {periodClosed ? 'ปลดล็อกเดือน' : 'ล็อกเดือน'}
             </button>
             <button
               type="button"
@@ -1813,9 +2077,11 @@ export default function App() {
                     {isAdmin ? 'ผู้ดูแล' : 'สมาชิก'}
                     {cloudStatus === 'saving'
                       ? ' · กำลังบันทึก'
-                      : cloudStatus === 'error'
-                        ? ' · บันทึกคลาวด์ไม่สำเร็จ'
-                        : ' · ซิงก์ออนไลน์'}
+                      : cloudStatus === 'conflict'
+                        ? ' · ข้อมูลชนกัน'
+                        : cloudStatus === 'error'
+                          ? ' · บันทึกคลาวด์ไม่สำเร็จ'
+                          : ' · ซิงก์ออนไลน์'}
                   </span>
                 </div>
               </div>
@@ -1855,17 +2121,17 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={`print-shell flex min-w-0 flex-1 flex-col ${printingAllBanks ? 'no-print' : ''}`}>
         {/* Compact Sticky Header (56px mobile, 64px desktop) */}
         <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#eae0e4]/90 bg-white/88 px-4 shadow-[0_1px_12px_-6px_rgba(47,28,36,0.12)] backdrop-blur-xl dark:border-[#2e2228] dark:bg-[#191317]/88 dark:shadow-[0_1px_12px_-6px_rgba(0,0,0,0.45)] lg:h-16 lg:px-7">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMoreOpen(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-sm shadow-[#8e3b5b]/25 transition-transform active:scale-95 lg:hidden dark:from-[#b4587a] dark:to-[#8e3b5b]"
+              className="h-10 w-10 shrink-0 overflow-hidden rounded-xl shadow-sm shadow-[#8e3b5b]/25 ring-1 ring-[#8e3b5b]/15 transition-transform active:scale-95 lg:hidden dark:ring-white/15"
               aria-label="เปิดเมนูเลือกวัดและเดือน"
             >
-              <Landmark className="h-[18px] w-[18px]" />
+              <img src="/pwa-192x192.png" alt="ตราสัญลักษณ์บัญชีวัด" className="h-full w-full object-cover" />
             </button>
             <div className="min-w-0">
               {/* Mobile Title */}
@@ -1874,7 +2140,7 @@ export default function App() {
               </h1>
               <p className="truncate text-[11px] font-medium text-[#7a5b68] dark:text-[#cbb3bd] lg:hidden">
                 {temple.settings.month} พ.ศ. {temple.settings.year}
-                {periodClosed ? ' · ปิดงวดแล้ว' : ''}
+                {periodClosed ? ' · ปิดเดือนแล้ว' : ''}
               </p>
 
               {/* Desktop Contextual Breadcrumb */}
@@ -1929,7 +2195,7 @@ export default function App() {
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 font-medium">
                 <Lock className="h-3.5 w-3.5 shrink-0" />
-                งวด {temple.settings.month} พ.ศ. {temple.settings.year} ปิดงวดแล้ว (อ่านและพิมพ์ได้อย่างเดียว)
+                เดือน {temple.settings.month} พ.ศ. {temple.settings.year} ปิดเดือนแล้ว (อ่านและพิมพ์ได้อย่างเดียว)
               </span>
               <button
                 type="button"
@@ -2084,7 +2350,6 @@ export default function App() {
                   },
                 });
               }}
-              onAddYear={() => setYearOpen(true)}
               onAddBank={() => {
                 setEditingBank(null);
                 setBankOpen(true);
@@ -2160,8 +2425,9 @@ export default function App() {
 
       {/* Print-all container for Form 2 (all bank accounts) */}
       <div
-        className="print-bank-all-container print:bg-white print:text-black"
-        style={printingAllBanks ? { display: 'block' } : undefined}
+        className={`print-bank-all-container print:bg-white print:text-black ${
+          printingAllBanks ? 'is-printing-all' : ''
+        }`}
         aria-hidden={!printingAllBanks}
       >
         {printingAllBanks &&
@@ -2335,7 +2601,7 @@ export default function App() {
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-600" />
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-[#7d2e4c] dark:text-[#f6b8cd]">
-                จัดการงวดและเมนูเพิ่มเติม
+                จัดการเดือนและเมนูเพิ่มเติม
               </h3>
               <button
                 type="button"
@@ -2387,9 +2653,9 @@ export default function App() {
               {/* Month / Year selector */}
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-medium text-[#6f5761] dark:text-[#cbb3bd]">งวดบัญชี</span>
+                  <span className="font-medium text-[#6f5761] dark:text-[#cbb3bd]">เดือนบัญชี</span>
                   <span className={periodClosed ? 'font-semibold text-amber-700' : 'font-semibold text-emerald-700'}>
-                    {periodClosed ? 'ปิดงวดแล้ว' : 'เปิดงวดอยู่'}
+                    {periodClosed ? 'ปิดเดือนแล้ว' : 'เปิดเดือนอยู่'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -2443,7 +2709,7 @@ export default function App() {
                   className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/35 dark:text-amber-200"
                 >
                   <Calendar className="h-4 w-4" />
-                  ปิดงวดและยกยอด
+                  ปิดเดือนและยกยอด
                 </button>
                 <button
                   type="button"
@@ -2454,7 +2720,7 @@ export default function App() {
                   className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3 text-xs font-semibold dark:border-[#3d2d34] dark:bg-[#2a1f24]"
                 >
                   {periodClosed ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-                  {periodClosed ? 'ปลดล็อกงวด' : 'ล็อกงวด'}
+                  {periodClosed ? 'ปลดล็อกเดือน' : 'ล็อกเดือน'}
                 </button>
               </div>
 
@@ -2593,27 +2859,13 @@ export default function App() {
         }}
       />
 
-      <YearModal
-        open={yearOpen}
-        defaultYear={String(Number(years[years.length - 1] || 2570) + 1)}
-        onClose={() => setYearOpen(false)}
-        onSave={(yr) => {
-          updateActiveTemple((p) => ({
-            ...p,
-            years: Array.from(new Set([...(p.years || []), yr])),
-            settings: { ...p.settings, year: yr },
-          }));
-          setYearOpen(false);
-          showToast(`เพิ่มปี พ.ศ. ${yr} เรียบร้อยแล้ว`);
-        }}
-      />
-
       <ConfirmModal confirm={confirmState} onClose={() => setConfirmState(null)} />
       <OfflineIndicator />
 
       <DeveloperModal
         open={developerOpen}
         developer={developerInfo}
+        canEdit={isAdmin}
         onClose={() => setDeveloperOpen(false)}
         onEdit={() => {
           setDeveloperOpen(false);

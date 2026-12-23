@@ -18,6 +18,7 @@ import {
   exportTransactionsCsv,
   formatAccountingMoney,
   formatMoney,
+  formatParenName,
   getDaysInThaiMonth,
   getLedgerPrintFontSizePt,
   getReportSigFontSizePt,
@@ -464,15 +465,29 @@ export function OfficialLedgerSheet({
             {!isCash && bank && (
               <div className="sheet-header-line is-regular">
                 ชื่อบัญชี {(bank.accountName || temple.settings.templeName || '-').trim() || '-'}
-                {'  '}ธนาคาร{(bank.name || '-').trim() || '-'}
-                {'  '}สาขา{(bank.branch || '-').trim() || '-'}
-                {'  '}เลขที่บัญชี {(bank.accountNo || '-').trim() || '-'}
+                {'\u00A0\u00A0'}ธนาคาร {(bank.name || '-').trim().replace(/^ธนาคาร\s*/, '') || '-'}
+                {'\u00A0\u00A0'}สาขา {(bank.branch || '-').trim().replace(/^สาขา\s*/, '') || '-'}
+                {'\u00A0\u00A0'}เลขที่บัญชี {(bank.accountNo || '-').trim() || '-'}
               </div>
             )}
           </div>
 
           <div className="w-full overflow-x-auto print:overflow-visible">
-            <table className={`official-table print-font-${printFontSizePt}`}>
+            <table className={`official-table print-font-${printFontSizePt} ${!hideToolbar ? 'has-action-col' : ''}`}>
+              <colgroup>
+                <col className="col-month" />
+                <col className="col-day" />
+                <col className="col-desc-fixed" />
+                <col className="col-receipt" />
+                <col className="col-amount" />
+                <col className="col-month" />
+                <col className="col-day" />
+                <col className="col-desc-fixed" />
+                <col className="col-receipt" />
+                <col className="col-amount" />
+                <col className="col-balance" />
+                {!hideToolbar && <col className="no-print col-actions" />}
+              </colgroup>
               <thead>
                 <tr>
                   <th colSpan={2} className="col-fit text-center">พ.ศ. {temple.settings.year}</th>
@@ -505,14 +520,14 @@ export function OfficialLedgerSheet({
                       <td className="col-fit text-center tabular-nums">{abbr}</td>
                       <td className="col-fit text-center tabular-nums">{r.day}</td>
                       <td className="col-desc">{inc ? inc.desc : ''}</td>
-                      <td className="col-fit text-center">{inc && inc.receipt?.trim() ? inc.receipt : '-'}</td>
+                      <td className="col-receipt text-center">{inc && inc.receipt?.trim() ? inc.receipt : '-'}</td>
                       <td className="col-fit text-right tabular-nums">
                         {inc ? formatAccountingMoney(inc.amount) : '-'}
                       </td>
                       <td className="col-fit text-center tabular-nums">{abbr}</td>
                       <td className="col-fit text-center tabular-nums">{r.day}</td>
                       <td className="col-desc">{exp ? exp.desc : ''}</td>
-                      <td className="col-fit text-center">{exp && exp.receipt?.trim() ? exp.receipt : '-'}</td>
+                      <td className="col-receipt text-center">{exp && exp.receipt?.trim() ? exp.receipt : '-'}</td>
                       <td className="col-fit text-right tabular-nums">
                         {exp ? formatAccountingMoney(exp.amount) : '-'}
                       </td>
@@ -520,9 +535,9 @@ export function OfficialLedgerSheet({
                         {formatAccountingMoney(r.balance)}
                       </td>
                       {!hideToolbar && (
-                        <td className="no-print col-fit text-center">
+                        <td className="no-print text-center">
                           {!r.isCarry && inc && !periodClosed && onEditTx && onDeleteTx && (
-                            <span className="mr-1 inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5">
+                            <span className="m-0.5 inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5">
                               <span className="text-[11px] font-bold text-emerald-800">รับ</span>
                               <button
                                 type="button"
@@ -543,7 +558,7 @@ export function OfficialLedgerSheet({
                             </span>
                           )}
                           {!r.isCarry && exp && !periodClosed && onEditTx && onDeleteTx && (
-                            <span className="inline-flex items-center gap-0.5 rounded border border-rose-200 bg-rose-50 px-1 py-0.5">
+                            <span className="m-0.5 inline-flex items-center gap-0.5 rounded border border-rose-200 bg-rose-50 px-1 py-0.5">
                               <span className="text-[11px] font-bold text-rose-800">จ่าย</span>
                               <button
                                 type="button"
@@ -598,13 +613,13 @@ export function OfficialLedgerSheet({
             <div className={`sig-grid sig-font-${sigFontSizePt}`}>
               <div className="sig-preparer">
                 <p className="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p>
-                <div className="sig-name">{temple.settings.preparerName}</div>
+                <div className="sig-name">{formatParenName(temple.settings.preparerName)}</div>
                 <div className="sig-role">{temple.settings.preparerRole}</div>
               </div>
               <div className="sig-abbot">
                 <p className="sig-check">ตรวจถูกต้องแล้ว</p>
                 <div className="sig-abbot-space" aria-hidden="true" />
-                <div className="sig-name">{temple.settings.abbotName}</div>
+                <div className="sig-name">{formatParenName(temple.settings.abbotName)}</div>
                 <div className="sig-role">{temple.settings.abbotRole}</div>
               </div>
             </div>
@@ -718,8 +733,7 @@ export function OfficialReportSheet({ temple, onPrint, onNotify }: ReportSheetPr
             {bankLedgers.map(({ bank, ledger }, idx) => (
               <div key={bank.id} className="mb-2 pl-7">
                 <div>
-                  2.{idx + 1} ธนาคาร{bank.name} สาขา{bank.branch} (ชื่อบัญชี:{' '}
-                  {bank.accountName || temple.settings.templeName})
+                  2.{idx + 1} ธนาคาร{bank.name} สาขา{bank.branch}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>เลขที่บัญชี {bank.accountNo}</span>
@@ -754,12 +768,12 @@ export function OfficialReportSheet({ temple, onPrint, onNotify }: ReportSheetPr
             <div className={`mt-10 flex flex-col items-end gap-14 text-center print:mt-5 print:gap-11 sig-font-${sigFontSizePt}`}>
               <div className="sig-report-block">
                 <p className="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p>
-                <div className="sig-name">{temple.settings.preparerName}</div>
+                <div className="sig-name">{formatParenName(temple.settings.preparerName)}</div>
                 <div className="sig-role">{temple.settings.preparerRole}</div>
               </div>
               <div className="sig-report-block">
                 <p className="sig-line">ลงชื่อ.................................................ผู้รับรอง</p>
-                <div className="sig-name">{temple.settings.abbotName}</div>
+                <div className="sig-name">{formatParenName(temple.settings.abbotName)}</div>
                 <div className="sig-role">{temple.settings.abbotRole}</div>
               </div>
             </div>

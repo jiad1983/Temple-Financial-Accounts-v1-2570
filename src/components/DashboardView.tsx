@@ -68,7 +68,7 @@ export function DashboardView({
           <div className="min-w-0">
             <p className="text-xs font-medium text-white/85 sm:text-sm">
               รวมเงินคงเหลือทั้งสิ้น (แบบที่ 3) · {temple.settings.templeName} · {temple.settings.month} พ.ศ. {temple.settings.year}
-              {periodClosed ? ' · ปิดงวดแล้ว' : ''}
+              {periodClosed ? ' · ปิดเดือนแล้ว' : ''}
             </p>
             <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
               <span className="text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
@@ -306,7 +306,7 @@ export function DashboardView({
                 onClick={onClosePeriod}
                 className="text-xs font-semibold text-[#8e3b5b] hover:underline dark:text-[#f3a8c1]"
               >
-                ปิดงวดและยกยอด
+                ปิดเดือนและยกยอด
               </button>
             </div>
             <div className="space-y-3">

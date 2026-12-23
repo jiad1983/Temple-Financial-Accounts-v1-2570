@@ -1,17 +1,74 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A3486C" />
-      <stop offset="100%" stop-color="#6F2541" />
+      <stop offset="0%" stop-color="#A84A6F" />
+      <stop offset="52%" stop-color="#8E3B5B" />
+      <stop offset="100%" stop-color="#68213B" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="38%" r="46%">
+      <stop offset="0%" stop-color="#F6D992" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#F6D992" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="gold" x1="180" y1="64" x2="332" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE9B4" />
+      <stop offset="50%" stop-color="#F2CC74" />
+      <stop offset="100%" stop-color="#D9A645" />
     </linearGradient>
   </defs>
+
+  <!-- Rounded app tile -->
   <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <g stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M128 368H384" />
-    <path d="M160 248V328" />
-    <path d="M224 248V328" />
-    <path d="M288 248V328" />
-    <path d="M352 248V328" />
-    <path d="M136 208H376L256 128L136 208Z" fill="#FFFFFF" fill-opacity="0.14" />
+  <rect width="512" height="512" rx="112" fill="url(#glow)" />
+  <rect x="18" y="18" width="476" height="476" rx="96" stroke="#F6D992" stroke-opacity="0.22" stroke-width="3" />
+
+  <!-- Centered Thai Ubosot (อุโบสถทรงไทย) emblem -->
+  <g transform="translate(52 52) scale(6.375)">
+    <!-- Central spire / ช่อฟ้ากลาง -->
+    <path d="M32 5C33.4 9.5 34.4 12.2 35.5 14.5H28.5C29.6 12.2 30.6 9.5 32 5Z" fill="url(#gold)" />
+    <!-- Upper curved Thai roof tier / หลังคาชั้นบน -->
+    <path
+      d="M32 12.5C28.5 18.8 22.8 23.4 14.2 26.2C12.8 24.7 12.2 23 12.5 21.4C10.5 24 10.6 27.2 13 28.8C13.6 29.2 14.4 29.4 15.2 29.4H48.8C49.6 29.4 50.4 29.2 51 28.8C53.4 27.2 53.5 24 51.5 21.4C51.8 23 51.2 24.7 49.8 26.2C41.2 23.4 35.5 18.8 32 12.5Z"
+      fill="#FFFFFF"
+    />
+    <!-- Lower curved Thai roof eaves / หลังคาชั้นล่าง -->
+    <path
+      d="M15.5 29.2C12.8 32.1 9.6 34.4 6.2 35.8C5.1 34.6 4.7 33.2 4.9 32C3.3 34.1 3.4 36.8 5.4 38.2C6 38.6 6.8 38.8 7.6 38.8H56.4C57.2 38.8 58 38.6 58.6 38.2C60.6 36.8 60.7 34.1 59.1 32C59.3 33.2 58.9 34.6 57.8 35.8C54.4 34.4 51.2 32.1 48.5 29.2H15.5Z"
+      fill="#FFFFFF"
+    />
+    <!-- Subtle roof divider band -->
+    <rect x="14.5" y="28.3" width="35" height="1.4" rx="0.7" fill="url(#gold)" />
+    <!-- Sanctuary gable pediment / หน้าบัน -->
+    <path d="M32 17.2L22.8 28H41.2L32 17.2Z" fill="url(#gold)" />
+    <path d="M32 20.6L26.9 26.5H37.1L32 20.6Z" fill="#7B2C4A" fill-opacity="0.72" />
+    <!-- Small central lotus diamond inside gable -->
+    <path d="M32 22.1L33.5 24.1L32 25.7L30.5 24.1L32 22.1Z" fill="#FDE9B4" />
+    <!-- Sanctuary body / ตัวอุโบสถ -->
+    <rect x="17" y="38.2" width="30" height="12.6" fill="#FFFFFF" />
+    <!-- Side pillars / เสา -->
+    <rect x="13" y="38.2" width="2.8" height="12.6" rx="0.8" fill="#FFFFFF" fill-opacity="0.94" />
+    <rect x="48.2" y="38.2" width="2.8" height="12.6" rx="0.8" fill="#FFFFFF" fill-opacity="0.94" />
+    <!-- Central arched Thai doorway / ซุ้มประตู -->
+    <path
+      d="M32 40.4C29.4 42.3 27.8 44.3 27.8 46.8V50.8H36.2V46.8C36.2 44.3 34.6 42.3 32 40.4Z"
+      fill="#6B223D"
+    />
+    <path
+      d="M32 38.9C28.7 41.2 26.8 43.7 26.8 46.8"
+      stroke="url(#gold)"
+      stroke-width="1.25"
+      stroke-linecap="round"
+    />
+    <path
+      d="M32 38.9C35.3 41.2 37.2 43.7 37.2 46.8"
+      stroke="url(#gold)"
+      stroke-width="1.25"
+      stroke-linecap="round"
+    />
+    <!-- Side sanctuary windows -->
+    <rect x="20.4" y="42.4" width="3.2" height="5.4" rx="1.6" fill="#6B223D" />
+    <rect x="40.4" y="42.4" width="3.2" height="5.4" rx="1.6" fill="#6B223D" />
+    <!-- Stepped temple plinth / ฐานอุโบสถ -->
+    <rect x="12" y="51.6" width="40" height="3.2" rx="1.2" fill="url(#gold)" />
+    <rect x="8.5" y="55.6" width="47" height="3.6" rx="1.4" fill="#FFFFFF" />
   </g>
 </svg>

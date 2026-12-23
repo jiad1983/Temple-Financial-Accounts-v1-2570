@@ -234,7 +234,7 @@ export function TransactionModal({
               {editingTx ? 'แก้ไขรายการบัญชี' : 'บันทึกรายรับ-รายจ่ายด่วน'}
             </h2>
             <p className="truncate text-xs text-[#6f5761] dark:text-[#cbb3bd]">
-              {temple.settings.templeName} · งวด {temple.settings.month} พ.ศ. {temple.settings.year}
+              {temple.settings.templeName} · เดือน {temple.settings.month} พ.ศ. {temple.settings.year}
             </p>
           </div>
           <button

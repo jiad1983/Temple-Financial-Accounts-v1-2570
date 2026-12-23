@@ -6,7 +6,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Landmark,
   Loader2,
   LogIn,
   LogOut,
@@ -123,8 +122,8 @@ export function WelcomeLoginView({
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf7f8] px-4 py-8 text-[#2f1c24] dark:bg-[#140f12] dark:text-[#f9eff2]">
       <div className="w-full max-w-md rounded-3xl border border-[#eae0e4] bg-white p-6 shadow-[0_20px_50px_-24px_rgba(47,28,36,0.18)] dark:border-[#2e2228] dark:bg-[#1c1519] sm:p-8">
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white shadow-md shadow-[#8e3b5b]/30 ring-1 ring-inset ring-white/15 dark:from-[#b4587a] dark:to-[#8e3b5b]">
-            <Landmark className="h-7 w-7" />
+          <div className="h-16 w-16 overflow-hidden rounded-2xl shadow-md shadow-[#8e3b5b]/30 ring-1 ring-[#8e3b5b]/15 dark:ring-white/15">
+            <img src="/pwa-192x192.png" alt="ตราสัญลักษณ์บัญชีวัด" className="h-full w-full object-cover" />
           </div>
           <h1 className="mt-4 text-xl font-bold tracking-tight text-[#2f1c24] dark:text-white">
             ระบบบัญชีรายรับ-รายจ่ายวัด
@@ -524,8 +523,8 @@ export function TempleRegistrationFormView({
       <div className="w-full max-w-lg rounded-3xl border border-[#eae0e4] bg-white p-6 shadow-[0_20px_50px_-24px_rgba(47,28,36,0.18)] dark:border-[#2e2228] dark:bg-[#1c1519] sm:p-7">
         <div className="flex items-start justify-between gap-3 border-b border-[#efe7ea] pb-4 dark:border-[#2e2228]">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#a3486c] to-[#6f2541] text-white">
-              <Landmark className="h-5 w-5" />
+            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl shadow-sm shadow-[#8e3b5b]/20 ring-1 ring-[#8e3b5b]/15 dark:ring-white/15">
+              <img src="/pwa-192x192.png" alt="ตราสัญลักษณ์บัญชีวัด" className="h-full w-full object-cover" />
             </div>
             <div>
               <h1 className="text-lg font-bold text-[#2f1c24] dark:text-white">

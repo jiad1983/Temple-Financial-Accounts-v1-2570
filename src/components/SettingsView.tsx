@@ -23,7 +23,6 @@ interface SettingsViewProps {
   onAddTemple: () => void;
   onSwitchTemple: (templeId: string) => void;
   onDeleteTemple: (templeId: string) => void;
-  onAddYear: () => void;
   onAddBank: () => void;
   onEditBank: (bank: BankAccount) => void;
   onDeleteBank: (bankId: string) => void;
@@ -51,7 +50,6 @@ export function SettingsView({
   onAddTemple,
   onSwitchTemple,
   onDeleteTemple,
-  onAddYear,
   onAddBank,
   onEditBank,
   onDeleteBank,
@@ -91,26 +89,16 @@ export function SettingsView({
               แสดงผลอัตโนมัติในหัวกระดาษและช่องลงนามแบบที่ 1, 2 และ 3
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {isAdmin && (
             <button
               type="button"
-              onClick={onAddYear}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#e0d4d9] px-3 text-xs font-semibold hover:bg-[#f5edf0] dark:border-[#3d2d34] dark:hover:bg-[#312329]"
+              onClick={onAddTemple}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
             >
               <Plus className="h-3.5 w-3.5" />
-              เพิ่ม พ.ศ.
+              เพิ่มวัดใหม่
             </button>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={onAddTemple}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#8e3b5b] px-3.5 text-xs font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                เพิ่มวัดใหม่
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">

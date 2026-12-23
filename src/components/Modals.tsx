@@ -457,11 +457,12 @@ export function ConfirmModal({ confirm, onClose }: ConfirmModalProps) {
 interface DeveloperModalProps {
   open: boolean;
   developer: DeveloperInfo;
+  canEdit?: boolean;
   onClose: () => void;
   onEdit: () => void;
 }
 
-export function DeveloperModal({ open, developer, onClose, onEdit }: DeveloperModalProps) {
+export function DeveloperModal({ open, developer, canEdit = true, onClose, onEdit }: DeveloperModalProps) {
   if (!open) return null;
 
   const hasDetails =
@@ -511,14 +512,14 @@ export function DeveloperModal({ open, developer, onClose, onEdit }: DeveloperMo
                 <dd className="mt-0.5 font-semibold text-[#2f1c24] dark:text-white">{developer.name.trim()}</dd>
               </div>
             )}
-            {developer.organization.trim() && (
-              <div className="rounded-xl bg-[#f7f2f4] px-3.5 py-2.5 dark:bg-[#2a1f24]">
-                <dt className="text-[11px] font-medium text-[#7a5b68] dark:text-[#bfa3ae]">บทบาท / สังกัด</dt>
-                <dd className="mt-0.5 font-medium text-[#2f1c24] dark:text-[#f9eff2]">
-                  {developer.organization.trim()}
-                </dd>
-              </div>
-            )}
+            <div className="rounded-xl bg-[#f7f2f4] px-3.5 py-2.5 dark:bg-[#2a1f24]">
+              <dt className="text-[11px] font-medium text-[#7a5b68] dark:text-[#bfa3ae]">
+                บทบาท / หน่วยงาน / สังกัด
+              </dt>
+              <dd className="mt-0.5 font-medium text-[#2f1c24] dark:text-[#f9eff2]">
+                {developer.organization.trim() || '-'}
+              </dd>
+            </div>
             {developer.contact.trim() && (
               <div className="rounded-xl bg-[#f7f2f4] px-3.5 py-2.5 dark:bg-[#2a1f24]">
                 <dt className="text-[11px] font-medium text-[#7a5b68] dark:text-[#bfa3ae]">ช่องทางติดต่อ</dt>
@@ -539,9 +540,11 @@ export function DeveloperModal({ open, developer, onClose, onEdit }: DeveloperMo
         ) : (
           <div className="rounded-xl bg-[#f7f2f4] px-4 py-6 text-center dark:bg-[#2a1f24]">
             <p className="text-sm font-medium text-[#4f3842] dark:text-[#e2ccd5]">ยังไม่ได้ระบุข้อมูลผู้พัฒนา</p>
-            <p className="mt-1 text-xs text-[#7a5b68] dark:text-[#b496a2]">
-              กดปุ่มด้านล่างเพื่อกรอกชื่อผู้พัฒนา สังกัด และช่องทางติดต่อ
-            </p>
+            {canEdit && (
+              <p className="mt-1 text-xs text-[#7a5b68] dark:text-[#b496a2]">
+                กดปุ่มด้านล่างเพื่อกรอกชื่อผู้พัฒนา บทบาท / หน่วยงาน / สังกัด และช่องทางติดต่อ
+              </p>
+            )}
           </div>
         )}
 
@@ -553,13 +556,15 @@ export function DeveloperModal({ open, developer, onClose, onEdit }: DeveloperMo
           >
             ปิด
           </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="min-h-[42px] rounded-xl bg-[#8e3b5b] px-5 text-sm font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
-          >
-            {hasDetails ? 'แก้ไขข้อมูล' : 'เพิ่มข้อมูลผู้พัฒนา'}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="min-h-[42px] rounded-xl bg-[#8e3b5b] px-5 text-sm font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
+            >
+              {hasDetails ? 'แก้ไขข้อมูล' : 'เพิ่มข้อมูลผู้พัฒนา'}
+            </button>
+          )}
         </div>
       </div>
     </div>

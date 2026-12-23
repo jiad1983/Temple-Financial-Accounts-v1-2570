@@ -22,6 +22,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -29,6 +30,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { AccountingStore, RegistrationStatus, TempleRegistration } from '../types/accounting';
+import { estimateUtf8Bytes, WORKSPACE_LIMIT_BYTES } from '../utils/accounting';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -450,7 +452,42 @@ export function subscribeAllRegistrations(
   );
 }
 
-export async function loadCloudWorkspace(ownerId: string): Promise<AccountingStore | null> {
+export class CloudConflictError extends Error {
+  constructor(message = 'พบการแก้ไขข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาโหลดข้อมูลล่าสุดก่อนบันทึกทับ') {
+    super(message);
+    this.name = 'CloudConflictError';
+  }
+}
+
+export class WorkspaceTooLargeError extends Error {
+  public readonly sizeBytes: number;
+  constructor(sizeBytes: number) {
+    super(
+      `ขนาดข้อมูล (${Math.ceil(sizeBytes / 1024)} KB) เกินขีดจำกัดของคลาวด์ กรุณาลบ Snapshot เก่าหรือสำรองเป็นไฟล์ .json`
+    );
+    this.name = 'WorkspaceTooLargeError';
+    this.sizeBytes = sizeBytes;
+  }
+}
+
+export interface LoadedCloudWorkspace {
+  store: AccountingStore;
+  updatedAtMs: number | null;
+}
+
+export interface SaveCloudWorkspaceResult {
+  updatedAtMs: number | null;
+  sizeBytes: number;
+}
+
+function readTimestampMs(val: unknown): number | null {
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return null;
+}
+
+export async function loadCloudWorkspace(ownerId: string): Promise<LoadedCloudWorkspace | null> {
   const path = `templeWorkspaces/${ownerId}`;
   try {
     const snap = await getDoc(doc(db, 'templeWorkspaces', ownerId));
@@ -458,7 +495,10 @@ export async function loadCloudWorkspace(ownerId: string): Promise<AccountingSto
     const data = snap.data();
     const storeData = data.storeData as AccountingStore | undefined;
     if (storeData && Array.isArray(storeData.temples) && storeData.temples.length > 0) {
-      return storeData;
+      return {
+        store: storeData,
+        updatedAtMs: readTimestampMs(data.updatedAt),
+      };
     }
     return null;
   } catch (error) {
@@ -469,14 +509,22 @@ export async function loadCloudWorkspace(ownerId: string): Promise<AccountingSto
 export async function saveCloudWorkspace(
   ownerId: string,
   store: AccountingStore,
-  isNewDoc: boolean
-): Promise<void> {
+  isNewDoc: boolean,
+  expectedUpdatedAtMs?: number | null
+): Promise<SaveCloudWorkspaceResult> {
   const path = `templeWorkspaces/${ownerId}`;
   const cleanStore = stripUndefined({
     activeTempleId: clampStr(store.activeTempleId || store.temples[0]?.id || 'temple-1', 100),
     temples: store.temples.slice(0, 50),
     ...(store.developer ? { developer: store.developer } : {}),
   });
+
+  // Estimate Firestore document size conservatively (+2 KB overhead for wrapper fields & keys)
+  const sizeBytes = estimateUtf8Bytes(JSON.stringify(cleanStore)) + 2048;
+  if (sizeBytes > WORKSPACE_LIMIT_BYTES) {
+    throw new WorkspaceTooLargeError(sizeBytes);
+  }
+
   const payload = {
     ownerId,
     activeTempleId: cleanStore.activeTempleId,
@@ -485,26 +533,44 @@ export async function saveCloudWorkspace(
     updatedAt: serverTimestamp(),
   };
 
+  const docRef = doc(db, 'templeWorkspaces', ownerId);
+
   try {
     if (isNewDoc) {
-      await setDoc(doc(db, 'templeWorkspaces', ownerId), payload);
+      await setDoc(docRef, payload);
     } else {
-      await updateDoc(doc(db, 'templeWorkspaces', ownerId), {
-        activeTempleId: payload.activeTempleId,
-        templeCount: payload.templeCount,
-        storeData: payload.storeData,
-        updatedAt: payload.updatedAt,
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(docRef);
+        if (!snap.exists()) {
+          tx.set(docRef, payload);
+          return;
+        }
+        const serverMs = readTimestampMs(snap.data().updatedAt);
+        if (
+          typeof expectedUpdatedAtMs === 'number' &&
+          typeof serverMs === 'number' &&
+          serverMs > expectedUpdatedAtMs
+        ) {
+          throw new CloudConflictError();
+        }
+        tx.update(docRef, {
+          activeTempleId: payload.activeTempleId,
+          templeCount: payload.templeCount,
+          storeData: payload.storeData,
+          updatedAt: payload.updatedAt,
+        });
       });
     }
+
+    // Read committed server timestamp once so subsequent saves never self-conflict
+    const fresh = await getDoc(docRef);
+    return {
+      updatedAtMs: fresh.exists() ? readTimestampMs(fresh.data().updatedAt) : expectedUpdatedAtMs ?? null,
+      sizeBytes,
+    };
   } catch (error) {
-    // Fallback to setDoc if doc didn't exist yet (e.g., first cloud save after approval)
-    if (!isNewDoc && error instanceof Error && error.message.toLowerCase().includes('no document to update')) {
-      try {
-        await setDoc(doc(db, 'templeWorkspaces', ownerId), payload);
-        return;
-      } catch (retryErr) {
-        handleFirestoreError(retryErr, OperationType.CREATE, path);
-      }
+    if (error instanceof CloudConflictError || error instanceof WorkspaceTooLargeError) {
+      throw error;
     }
     handleFirestoreError(error, isNewDoc ? OperationType.CREATE : OperationType.UPDATE, path);
   }

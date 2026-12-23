@@ -390,7 +390,7 @@ export function EntriesView({
                               </button>
                             </div>
                           ) : (
-                            <span className="text-xs text-[#9b808b]">ปิดงวดแล้ว</span>
+                            <span className="text-xs text-[#9b808b]">ปิดเดือนแล้ว</span>
                           )}
                         </td>
                       </tr>

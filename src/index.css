@@ -136,6 +136,7 @@ html.dark .sheet-paper {
 
 table.official-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 14px;
   line-height: 1.12;
@@ -167,14 +168,32 @@ table.official-table thead th {
 }
 
 table.official-table .col-fit {
-  width: 1%;
   white-space: nowrap;
 }
 
 table.official-table .col-desc {
-  width: auto;
   overflow-wrap: anywhere;
 }
+
+table.official-table td.col-receipt {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+table.official-table col.col-month { width: 4%; }
+table.official-table col.col-day { width: 3.5%; }
+table.official-table col.col-desc-fixed { width: 24%; }
+table.official-table col.col-receipt { width: 5.5%; }
+table.official-table col.col-amount { width: 8.5%; }
+table.official-table col.col-balance { width: 9%; }
+
+table.official-table.has-action-col col.col-month { width: 3.7%; }
+table.official-table.has-action-col col.col-day { width: 3.2%; }
+table.official-table.has-action-col col.col-desc-fixed { width: 21%; }
+table.official-table.has-action-col col.col-receipt { width: 5%; }
+table.official-table.has-action-col col.col-amount { width: 7.8%; }
+table.official-table.has-action-col col.col-balance { width: 8.1%; }
+table.official-table.has-action-col col.col-actions { width: 10.5%; }
 
 .double-bottom {
   border-bottom: 3px double #000000 !important;
@@ -242,7 +261,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
 }
 
 .sig-abbot .sig-abbot-space {
-  height: 32px;
+  height: 56px;
   width: 100%;
 }
 
@@ -334,6 +353,8 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     margin: 0 !important;
     padding: 0 !important;
     min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     color: #000000 !important;
@@ -343,8 +364,16 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     print-color-adjust: economy;
   }
 
-  .print-root {
+  .print-root,
+  .print-shell:not(.no-print),
+  main:not(.no-print) {
     display: block !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    flex: none !important;
   }
 
   .sheet-paper,
@@ -429,11 +458,26 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   }
 
   table.official-table {
+    table-layout: fixed !important;
     font-size: 12pt !important;
     line-height: 1.08 !important;
     background: #ffffff !important;
     color: #000000 !important;
   }
+
+  table.official-table col.col-month,
+  table.official-table.has-action-col col.col-month { width: 4% !important; }
+  table.official-table col.col-day,
+  table.official-table.has-action-col col.col-day { width: 3.5% !important; }
+  table.official-table col.col-desc-fixed,
+  table.official-table.has-action-col col.col-desc-fixed { width: 24% !important; }
+  table.official-table col.col-receipt,
+  table.official-table.has-action-col col.col-receipt { width: 5.5% !important; }
+  table.official-table col.col-amount,
+  table.official-table.has-action-col col.col-amount { width: 8.5% !important; }
+  table.official-table col.col-balance,
+  table.official-table.has-action-col col.col-balance { width: 9% !important; }
+  table.official-table col.col-actions { display: none !important; }
 
   table.official-table th,
   table.official-table td {
@@ -506,7 +550,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   }
 
   .sig-abbot .sig-abbot-space {
-    height: 24px !important;
+    height: 48px !important;
   }
 
   .sheet-note-below-sig {
@@ -518,6 +562,12 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   }
 
   .print-bank-all-container {
+    display: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-bank-all-container.is-printing-all {
     display: block !important;
     margin: 0 !important;
     padding: 0 !important;
@@ -527,6 +577,8 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     page: ledger_landscape !important;
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     break-after: page;
     page-break-after: always;
   }

@@ -6,6 +6,7 @@ import {
   calculateLedger,
   formatAccountingMoney,
   formatMoney,
+  formatParenName,
   getDaysInThaiMonth,
   getLedgerPrintFontSizePt,
   getReportSigFontSizePt,
@@ -99,6 +100,7 @@ function buildPdfPrintStyles(): string {
 
     table.official-table {
       width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
       color: #000000;
       font-size: 12pt;
@@ -127,13 +129,21 @@ function buildPdfPrintStyles(): string {
       text-align: center;
     }
     table.official-table .col-fit {
-      width: 1%;
       white-space: nowrap;
     }
     table.official-table .col-desc {
-      width: auto;
       overflow-wrap: anywhere;
     }
+    table.official-table td.col-receipt {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    table.official-table col.col-month { width: 4%; }
+    table.official-table col.col-day { width: 3.5%; }
+    table.official-table col.col-desc-fixed { width: 24%; }
+    table.official-table col.col-receipt { width: 5.5%; }
+    table.official-table col.col-amount { width: 8.5%; }
+    table.official-table col.col-balance { width: 9%; }
 
     .text-center { text-align: center; }
     .text-right { text-align: right; }
@@ -180,7 +190,7 @@ function buildPdfPrintStyles(): string {
       font-weight: 700;
     }
     .sig-space {
-      height: 24px;
+      height: 48px;
       width: 100%;
     }
     .sig-font-16,
@@ -246,10 +256,28 @@ function buildLedgerHeaderHtml(temple: TempleData, isCash: boolean, bank: BankAc
       <div class="sheet-header-line is-regular">(ตั้งแต่วันที่ 1 เดือน ${esc(temple.settings.month)} พ.ศ. ${esc(temple.settings.year)} ถึง วันที่ ${daysInMonth} เดือน ${esc(temple.settings.month)} พ.ศ. ${esc(temple.settings.year)})</div>
       ${
         !isCash && bank
-          ? `<div class="sheet-header-line is-regular">ชื่อบัญชี ${esc((bank.accountName || temple.settings.templeName || '-').trim())} \u00A0 ธนาคาร${esc((bank.name || '-').trim())} \u00A0 สาขา${esc((bank.branch || '-').trim())} \u00A0 เลขที่บัญชี ${esc((bank.accountNo || '-').trim())}</div>`
+          ? `<div class="sheet-header-line is-regular">ชื่อบัญชี ${esc((bank.accountName || temple.settings.templeName || '-').trim() || '-')} \u00A0\u00A0 ธนาคาร ${esc((bank.name || '-').trim().replace(/^ธนาคาร\s*/, '') || '-')} \u00A0\u00A0 สาขา ${esc((bank.branch || '-').trim().replace(/^สาขา\s*/, '') || '-')} \u00A0\u00A0 เลขที่บัญชี ${esc((bank.accountNo || '-').trim() || '-')}</div>`
           : ''
       }
     </div>
+  `;
+}
+
+function buildLedgerColgroupHtml(): string {
+  return `
+    <colgroup>
+      <col class="col-month" />
+      <col class="col-day" />
+      <col class="col-desc-fixed" />
+      <col class="col-receipt" />
+      <col class="col-amount" />
+      <col class="col-month" />
+      <col class="col-day" />
+      <col class="col-desc-fixed" />
+      <col class="col-receipt" />
+      <col class="col-amount" />
+      <col class="col-balance" />
+    </colgroup>
   `;
 }
 
@@ -286,12 +314,12 @@ function buildLedgerRowHtml(r: LedgerRow, defaultMonthAbbr: string): string {
       <td class="col-fit text-center tabular">${esc(abbr)}</td>
       <td class="col-fit text-center tabular">${esc(r.day)}</td>
       <td class="col-desc">${inc ? esc(inc.desc) : ''}</td>
-      <td class="col-fit text-center">${inc && inc.receipt?.trim() ? esc(inc.receipt) : '-'}</td>
+      <td class="col-receipt text-center">${inc && inc.receipt?.trim() ? esc(inc.receipt) : '-'}</td>
       <td class="col-fit text-right tabular">${inc ? formatAccountingMoney(inc.amount) : '-'}</td>
       <td class="col-fit text-center tabular">${esc(abbr)}</td>
       <td class="col-fit text-center tabular">${esc(r.day)}</td>
       <td class="col-desc">${exp ? esc(exp.desc) : ''}</td>
-      <td class="col-fit text-center">${exp && exp.receipt?.trim() ? esc(exp.receipt) : '-'}</td>
+      <td class="col-receipt text-center">${exp && exp.receipt?.trim() ? esc(exp.receipt) : '-'}</td>
       <td class="col-fit text-right tabular">${exp ? formatAccountingMoney(exp.amount) : '-'}</td>
       <td class="col-fit text-right tabular font-bold">${formatAccountingMoney(r.balance)}</td>
     </tr>
@@ -319,13 +347,13 @@ function buildLedgerFooterHtml(temple: TempleData, sigFontSizePt: 14 | 16): stri
     <div class="sig-grid sig-font-${sigFontSizePt}">
       <div class="sig-block">
         <p class="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p>
-        <div>${esc(temple.settings.preparerName)}</div>
+        <div>${esc(formatParenName(temple.settings.preparerName))}</div>
         <div>${esc(temple.settings.preparerRole)}</div>
       </div>
       <div class="sig-block">
         <p class="sig-check">ตรวจถูกต้องแล้ว</p>
         <div class="sig-space"></div>
-        <div>${esc(temple.settings.abbotName)}</div>
+        <div>${esc(formatParenName(temple.settings.abbotName))}</div>
         <div>${esc(temple.settings.abbotRole)}</div>
       </div>
     </div>
@@ -598,6 +626,7 @@ async function renderLedgerPagesToPdf(
       <div class="pdf-page pdf-landscape" id="measure-wrap">
         <div id="m-header">${headerHtml}</div>
         <table class="official-table print-font-${printFontSizePt}" id="m-table">
+          ${buildLedgerColgroupHtml()}
           ${theadHtml}
           <tbody id="m-tbody">
             ${rows.map((r) => buildLedgerRowHtml(r, monthAbbr)).join('')}
@@ -659,6 +688,7 @@ async function renderLedgerPagesToPdf(
         <div class="pdf-page pdf-landscape" id="render-page">
           ${isFirstSheetPage ? headerHtml : ''}
           <table class="official-table print-font-${printFontSizePt}">
+            ${buildLedgerColgroupHtml()}
             ${theadHtml}
             <tbody>
               ${pageRows.map((r) => buildLedgerRowHtml(r, monthAbbr)).join('')}
@@ -702,7 +732,7 @@ async function renderReportPagesToPdf(
   const bankItemHtmls = bankLedgers.map(
     ({ bank, ledger }, idx) => `
       <div class="report-body-font-${sigFontSizePt}" style="padding-left:28px;margin-bottom:8px;">
-        <div>2.${idx + 1} ธนาคาร${esc(bank.name)} สาขา${esc(bank.branch)} (ชื่อบัญชี: ${esc(bank.accountName || temple.settings.templeName)})</div>
+        <div>2.${idx + 1} ธนาคาร${esc(bank.name)} สาขา${esc(bank.branch)}</div>
         <div class="rep-row">
           <span>เลขที่บัญชี ${esc(bank.accountNo)}</span>
           <span class="tabular">จำนวน <strong class="amt-col">${formatMoney(ledger.balance)}</strong> บาท</span>
@@ -745,12 +775,12 @@ async function renderReportPagesToPdf(
     <div class="rep-sigs sig-font-${sigFontSizePt}">
       <div class="sig-block">
         <p class="sig-line">ลงชื่อ.................................................ผู้จัดทำบัญชี</p>
-        <div>${esc(temple.settings.preparerName)}</div>
+        <div>${esc(formatParenName(temple.settings.preparerName))}</div>
         <div>${esc(temple.settings.preparerRole)}</div>
       </div>
       <div class="sig-block">
         <p class="sig-line">ลงชื่อ.................................................ผู้รับรอง</p>
-        <div>${esc(temple.settings.abbotName)}</div>
+        <div>${esc(formatParenName(temple.settings.abbotName))}</div>
         <div>${esc(temple.settings.abbotRole)}</div>
       </div>
     </div>

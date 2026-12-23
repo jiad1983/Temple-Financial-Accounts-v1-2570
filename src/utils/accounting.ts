@@ -11,6 +11,17 @@ import type {
 
 export const STORAGE_KEY = 'temple_accounting_phansee_v2';
 export const THEME_KEY = 'temple_accounting_dark_mode_v1';
+export const MAX_SNAPSHOTS_PER_TEMPLE = 12;
+export const WORKSPACE_WARN_BYTES = 750_000;
+export const WORKSPACE_LIMIT_BYTES = 950_000;
+
+export function estimateUtf8Bytes(text: string): number {
+  try {
+    return new TextEncoder().encode(text).length;
+  } catch {
+    return text.length * 2;
+  }
+}
 
 export const THAI_MONTHS = [
   'มกราคม',
@@ -140,6 +151,14 @@ export function createPeriodRecord(
 
 function roundMoney2(value: number): number {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+/** Wraps a signatory name in parentheses when non-empty and not already wrapped. */
+export function formatParenName(name?: string): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) return trimmed;
+  return `(${trimmed})`;
 }
 
 /**
