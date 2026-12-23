@@ -152,6 +152,51 @@
         }
       },
       "required": ["ownerId", "activeTempleId", "templeCount", "storeData", "updatedAt"]
+    },
+    "DeveloperConfig": {
+      "title": "DeveloperConfig",
+      "description": "Shared developer credit and contact information readable by all users and editable by verified admin only.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Developer or team display name.",
+          "maxLength": 120
+        },
+        "organization": {
+          "type": "string",
+          "description": "Developer role, department, or affiliation.",
+          "maxLength": 200
+        },
+        "contact": {
+          "type": "string",
+          "description": "Public support contact information.",
+          "maxLength": 120
+        },
+        "version": {
+          "type": "string",
+          "description": "App version string.",
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional public remark or support note.",
+          "maxLength": 500
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the verified admin who last updated this config.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when developer config was last updated."
+        }
+      },
+      "required": ["name", "organization", "contact", "version", "note", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -166,6 +211,10 @@
     "/templeWorkspaces/{ownerId}": {
       "schema": { "$ref": "#/entities/TempleWorkspace" },
       "description": "Isolated accounting data synced for approved temples (or admin)."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/DeveloperConfig" },
+      "description": "Shared app-wide public configuration (currently docId 'developer'). Read by anyone; write by verified admin only."
     }
   }
 }

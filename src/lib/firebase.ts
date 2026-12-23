@@ -29,7 +29,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { AccountingStore, RegistrationStatus, TempleRegistration } from '../types/accounting';
+import type { AccountingStore, DeveloperInfo, RegistrationStatus, TempleRegistration } from '../types/accounting';
 import { estimateUtf8Bytes, WORKSPACE_LIMIT_BYTES } from '../utils/accounting';
 
 const app = initializeApp(firebaseConfig);
@@ -573,5 +573,44 @@ export async function saveCloudWorkspace(
       throw error;
     }
     handleFirestoreError(error, isNewDoc ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function loadGlobalDeveloperInfo(): Promise<DeveloperInfo | null> {
+  const path = 'appConfig/developer';
+  try {
+    const snap = await getDoc(doc(db, 'appConfig', 'developer'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      name: typeof data.name === 'string' ? data.name : '',
+      organization: typeof data.organization === 'string' ? data.organization : '',
+      contact: typeof data.contact === 'string' ? data.contact : '',
+      version: typeof data.version === 'string' ? data.version : '',
+      note: typeof data.note === 'string' ? data.note : '',
+    };
+  } catch {
+    // Public credit info falls back gracefully to defaults if offline or not yet readable
+    return null;
+  }
+}
+
+export async function saveGlobalDeveloperInfo(
+  adminUid: string,
+  info: DeveloperInfo
+): Promise<void> {
+  const path = 'appConfig/developer';
+  try {
+    await setDoc(doc(db, 'appConfig', 'developer'), {
+      name: clampStr(info.name || '', 120),
+      organization: clampStr(info.organization || '', 200),
+      contact: clampStr(info.contact || '', 120),
+      version: clampStr(info.version || '', 40),
+      note: clampStr(info.note || '', 500),
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

@@ -74,6 +74,35 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidDeveloperConfig(data) {
+      return data.keys().hasAll([
+          'name',
+          'organization',
+          'contact',
+          'version',
+          'note',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name',
+          'organization',
+          'contact',
+          'version',
+          'note',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() <= 120 &&
+        data.organization is string && data.organization.size() <= 200 &&
+        data.contact is string && data.contact.size() <= 120 &&
+        data.version is string && data.version.size() <= 40 &&
+        data.note is string && data.note.size() <= 500 &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidRegistration(data, uid) {
       return data.keys().hasAll([
           'ownerId',
@@ -136,6 +165,36 @@ service cloud.firestore {
         data.storeData.temples[0] is map &&
         data.templeCount == data.storeData.temples.size() &&
         data.updatedAt is timestamp;
+    }
+
+    // ---------- /appConfig/{docId} ----------
+    match /appConfig/{docId} {
+      // Public credit/version card only (strictly single doc 'developer', no listing, no PII)
+      allow get: if isValidId(docId) && docId == 'developer';
+      allow list: if false;
+
+      allow create: if isAdmin() &&
+        isValidId(docId) &&
+        docId == 'developer' &&
+        isValidDeveloperConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(docId) &&
+        docId == 'developer' &&
+        isValidDeveloperConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'organization',
+          'contact',
+          'version',
+          'note',
+          'updatedBy',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(docId) && docId == 'developer';
     }
 
     // ---------- /admins/{uid} ----------

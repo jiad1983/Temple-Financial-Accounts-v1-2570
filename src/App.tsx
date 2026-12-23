@@ -52,11 +52,13 @@ import {
   isQuotaError,
   isSyntheticEmail,
   loadCloudWorkspace,
+  loadGlobalDeveloperInfo,
   refreshUserVerification,
   resendVerificationEmail,
   resetPasswordEmail,
   reviewRegistration,
   saveCloudWorkspace,
+  saveGlobalDeveloperInfo,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
@@ -196,6 +198,11 @@ export default function App() {
   const lastRemoteUpdatedAtMsRef = useRef<number | null>(null);
   const sizeWarnedRef = useRef(false);
   const loadedCloudUidRef = useRef<string | null>(null);
+  const [globalDeveloper, setGlobalDeveloper] = useState<DeveloperInfo | null>(null);
+  const globalDevLoadedRef = useRef(false);
+  const globalDevExistsRef = useRef(false);
+  const globalDevSeededRef = useRef(false);
+  const globalDevSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     storeRef.current = store;
@@ -251,6 +258,43 @@ export default function App() {
       document.removeEventListener('visibilitychange', syncTimeTheme);
     };
   }, [themeMode]);
+
+  // Load shared global developer info (readable on login screen and by every temple account)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const remoteDev = await loadGlobalDeveloperInfo();
+      if (cancelled) return;
+      globalDevLoadedRef.current = true;
+      if (remoteDev) {
+        globalDevExistsRef.current = true;
+        setGlobalDeveloper({ ...DEFAULT_DEVELOPER_INFO, ...remoteDev });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // One-time automatic migration: if verified Admin opens the app before /appConfig/developer exists,
+  // publish Admin's existing developer info (including บทบาท/หน่วยงาน/สังกัด) to the shared doc.
+  useEffect(() => {
+    if (!isAdmin || !user || !cloudReady) return;
+    if (!globalDevLoadedRef.current || globalDevExistsRef.current || globalDevSeededRef.current) return;
+    const localDev: DeveloperInfo = { ...DEFAULT_DEVELOPER_INFO, ...(storeRef.current.developer || {}) };
+    if (!localDev.organization.trim() && !localDev.note.trim() && localDev.name === DEFAULT_DEVELOPER_INFO.name) {
+      return;
+    }
+    globalDevSeededRef.current = true;
+    setGlobalDeveloper(localDev);
+    void saveGlobalDeveloperInfo(user.uid, localDev)
+      .then(() => {
+        globalDevExistsRef.current = true;
+      })
+      .catch(() => {
+        globalDevSeededRef.current = false;
+      });
+  }, [isAdmin, user, cloudReady, store.developer]);
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -1524,8 +1568,13 @@ export default function App() {
   }, [activeTab, txOpen, bankOpen, templeOpen, developerOpen, confirmState, mobileFormsOpen, mobileMoreOpen, openNewTx]);
 
   const developerInfo: DeveloperInfo = useMemo(
-    () => ({ ...DEFAULT_DEVELOPER_INFO, ...(store.developer || {}) }),
-    [store.developer]
+    () =>
+      globalDeveloper
+        ? { ...DEFAULT_DEVELOPER_INFO, ...globalDeveloper }
+        : isAdmin
+          ? { ...DEFAULT_DEVELOPER_INFO, ...(store.developer || {}) }
+          : { ...DEFAULT_DEVELOPER_INFO },
+    [globalDeveloper, isAdmin, store.developer]
   );
 
   const pendingRegCount = useMemo(
@@ -2313,6 +2362,7 @@ export default function App() {
             <SettingsView
               store={store}
               temple={temple}
+              developerInfo={developerInfo}
               isAdmin={isAdmin}
               themeMode={themeMode}
               onChangeThemeMode={applyThemeMode}
@@ -2363,16 +2413,33 @@ export default function App() {
                 updateActiveTemple((p) => ({ ...p, presets }));
                 showToast('อัปเดตรายการด่วนเรียบร้อยแล้ว');
               }}
-              onUpdateDeveloper={(key, value) =>
+              onUpdateDeveloper={(key, value) => {
+                const nextDev: DeveloperInfo = {
+                  ...DEFAULT_DEVELOPER_INFO,
+                  ...(globalDeveloper || store.developer || {}),
+                  [key]: value,
+                };
+                setGlobalDeveloper(nextDev);
                 setStore((prev) => ({
                   ...prev,
-                  developer: {
-                    ...DEFAULT_DEVELOPER_INFO,
-                    ...(prev.developer || {}),
-                    [key]: value,
-                  },
-                }))
-              }
+                  developer: nextDev,
+                }));
+                if (isAdmin && user) {
+                  if (globalDevSaveTimerRef.current) {
+                    window.clearTimeout(globalDevSaveTimerRef.current);
+                  }
+                  globalDevSaveTimerRef.current = window.setTimeout(() => {
+                    globalDevSaveTimerRef.current = null;
+                    void saveGlobalDeveloperInfo(user.uid, nextDev)
+                      .then(() => {
+                        globalDevExistsRef.current = true;
+                      })
+                      .catch(() => {
+                        showToast('บันทึกข้อมูลผู้พัฒนาส่วนกลางไม่สำเร็จ กรุณาลองอีกครั้งครับ');
+                      });
+                  }, 1000);
+                }
+              }}
               onResetToTemplate={() => {
                 setConfirmState({
                   title: 'ยืนยันล้างข้อมูลทั้งหมด',

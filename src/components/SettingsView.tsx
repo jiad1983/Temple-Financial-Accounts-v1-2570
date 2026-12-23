@@ -16,6 +16,7 @@ import { OfflineSettingsCard } from './PWAInstallControls';
 interface SettingsViewProps {
   store: AccountingStore;
   temple: TempleData;
+  developerInfo?: DeveloperInfo;
   isAdmin: boolean;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
@@ -43,6 +44,7 @@ const PRESET_CAT_LABELS: Record<TransactionCategory, string> = {
 export function SettingsView({
   store,
   temple,
+  developerInfo,
   isAdmin,
   themeMode,
   onChangeThemeMode,
@@ -60,7 +62,9 @@ export function SettingsView({
   const [newPresetLabel, setNewPresetLabel] = useState('');
   const [newPresetCat, setNewPresetCat] = useState<TransactionCategory>('cash_income');
   const presets = temple.presets && temple.presets.length > 0 ? temple.presets : DEFAULT_PRESETS;
-  const developer: DeveloperInfo = { ...DEFAULT_DEVELOPER_INFO, ...(store.developer || {}) };
+  const developer: DeveloperInfo = developerInfo
+    ? { ...DEFAULT_DEVELOPER_INFO, ...developerInfo }
+    : { ...DEFAULT_DEVELOPER_INFO, ...(store.developer || {}) };
 
   const handleAddPreset = (e: React.FormEvent) => {
     e.preventDefault();
