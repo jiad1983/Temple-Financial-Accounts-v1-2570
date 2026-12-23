@@ -1420,11 +1420,31 @@ export default function App() {
 
   const handleImportJson = useCallback(
     (rawText: string) => {
+      const isPlainTemple = (val: unknown): val is TempleData =>
+        Boolean(
+          val &&
+            typeof val === 'object' &&
+            !Array.isArray(val) &&
+            'settings' in val &&
+            (val as { settings?: unknown }).settings &&
+            typeof (val as { settings?: unknown }).settings === 'object' &&
+            !Array.isArray((val as { settings?: unknown }).settings)
+        );
+
       try {
         const parsed = JSON.parse(rawText || '{}');
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          showToast('ไฟล์สำรอง JSON ไม่ถูกต้อง');
+          return;
+        }
         if (parsed.store && Array.isArray(parsed.store.temples) && parsed.store.temples.length > 0) {
+          const validTemples = parsed.store.temples.filter(isPlainTemple).slice(0, 50);
+          if (validTemples.length === 0) {
+            showToast('ไฟล์สำรอง JSON ไม่มีข้อมูลวัดที่ถูกต้อง');
+            return;
+          }
           if (!isAdmin) {
-            const first = normalizeTemplePeriods({ ...parsed.store.temples[0], id: temple.id });
+            const first = normalizeTemplePeriods({ ...validTemples[0], id: temple.id });
             setConfirmState({
               title: 'ยืนยันการนำเข้าไฟล์สำรอง (.json)',
               message: `ต้องการนำเข้าข้อมูลจากไฟล์สำรองทับข้อมูลบัญชีวัดของคุณหรือไม่?`,
@@ -1440,15 +1460,22 @@ export default function App() {
             });
             return;
           }
-          const importedTemples = parsed.store.temples.map((t: TempleData) => normalizeTemplePeriods(t));
+          const importedTemples = validTemples.map((t: TempleData) => normalizeTemplePeriods(t));
+          const requestedActiveId =
+            typeof parsed.store.activeTempleId === 'string' ? parsed.store.activeTempleId.trim() : '';
+          const nextActiveId = importedTemples.some((t: TempleData) => t.id === requestedActiveId)
+            ? requestedActiveId
+            : importedTemples[0].id;
+          const truncatedNotice =
+            parsed.store.temples.length > 50 ? ' (จำกัดนำเข้าสูงสุด 50 วัดแรกตามขีดจำกัดระบบ)' : '';
           setConfirmState({
             title: 'ยืนยันการนำเข้าข้อมูลทั้งหมด',
-            message: `พบข้อมูลจำนวน ${importedTemples.length} วัด ต้องการนำเข้าทับข้อมูลทั้งหมดในเครื่องนี้หรือไม่?`,
+            message: `พบข้อมูลจำนวน ${importedTemples.length} วัด${truncatedNotice} ต้องการนำเข้าทับข้อมูลทั้งหมดในเครื่องนี้หรือไม่?`,
             confirmLabel: 'ยืนยันนำเข้า',
             tone: 'danger',
             onConfirm: () => {
               setStore({
-                activeTempleId: parsed.store.activeTempleId || importedTemples[0].id,
+                activeTempleId: nextActiveId,
                 temples: importedTemples,
               });
               showToast(`นำเข้าข้อมูลทั้งหมด ${importedTemples.length} วัดเรียบร้อยแล้ว`);
@@ -1457,7 +1484,7 @@ export default function App() {
           return;
         }
         const incomingTemple = parsed.temple || parsed;
-        if (!incomingTemple || !incomingTemple.settings) {
+        if (!isPlainTemple(incomingTemple)) {
           showToast('ไฟล์สำรอง JSON ไม่ถูกต้อง');
           return;
         }
@@ -1479,7 +1506,7 @@ export default function App() {
         showToast('ไม่สามารถอ่านไฟล์สำรอง JSON ได้');
       }
     },
-    [temple.id, showToast]
+    [isAdmin, temple.id, showToast]
   );
 
   const isEmbeddedFrame = useCallback(() => {

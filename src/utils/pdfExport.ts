@@ -29,7 +29,8 @@ function esc(val: unknown): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /**
@@ -469,6 +470,7 @@ async function createIsolatedIframe(widthPx: number, heightPx: number, fontCss: 
   iframe.style.pointerEvents = 'none';
   iframe.style.zIndex = '-9999';
   iframe.setAttribute('aria-hidden', 'true');
+  iframe.setAttribute('sandbox', 'allow-same-origin');
   document.body.appendChild(iframe);
 
   const doc = iframe.contentDocument;
@@ -477,12 +479,13 @@ async function createIsolatedIframe(widthPx: number, heightPx: number, fontCss: 
     throw new Error('ไม่สามารถเตรียมหน้าสำหรับสร้าง PDF ได้');
   }
 
+  const safeFontCss = fontCss.replace(/<\/style/gi, '<\\/style');
   doc.open();
   doc.write(`<!doctype html>
     <html lang="th">
       <head>
         <meta charset="UTF-8" />
-        <style>${fontCss}\n${buildPdfPrintStyles()}</style>
+        <style>${safeFontCss}\n${buildPdfPrintStyles()}</style>
       </head>
       <body></body>
     </html>`);
@@ -869,7 +872,8 @@ export async function exportOfficialFormPdf(
     bank_all: `แบบที่2-ทุกบัญชี-${temple.settings.templeName}-${temple.settings.month}-${temple.settings.year}`,
     report: `แบบที่3-รายงานเงินคงเหลือ-${temple.settings.templeName}-${temple.settings.month}-${temple.settings.year}`,
   };
-  const filename = `${titleMap[mode]}.pdf`;
+  const safeFilename = titleMap[mode].replace(/[\\/:*?"<>|]/g, '-').trim();
+  const filename = `${safeFilename}.pdf`;
 
   const embeddedFontCss = await getEmbeddedSarabunFontCss();
 

@@ -61,7 +61,10 @@ service cloud.firestore {
     }
 
     function isValidEmail(email) {
-      return email is string && email.size() >= 3 && email.size() <= 200;
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 200 &&
+        email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
     }
 
     // ---------- Validation Blueprints ----------
@@ -145,7 +148,7 @@ service cloud.firestore {
         data.note is string && data.note.size() <= 500 &&
         data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
         data.reviewNote is string && data.reviewNote.size() <= 500 &&
-        data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
+        (data.reviewedBy == '' || isValidId(data.reviewedBy)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -156,11 +159,13 @@ service cloud.firestore {
         isValidId(data.ownerId) &&
         data.ownerId == ownerId &&
         data.activeTempleId is string && data.activeTempleId.size() >= 1 && data.activeTempleId.size() <= 100 &&
-        data.templeCount is number && data.templeCount >= 1 && data.templeCount <= 50 &&
+        data.templeCount is int && data.templeCount >= 1 && data.templeCount <= 50 &&
         data.storeData is map &&
         data.storeData.keys().hasAll(['activeTempleId', 'temples']) &&
         data.storeData.keys().hasOnly(['activeTempleId', 'temples', 'developer']) &&
         data.storeData.activeTempleId is string && data.storeData.activeTempleId.size() >= 1 && data.storeData.activeTempleId.size() <= 100 &&
+        data.activeTempleId == data.storeData.activeTempleId &&
+        (!('developer' in data.storeData) || data.storeData.developer is map) &&
         data.storeData.temples is list && data.storeData.temples.size() >= 1 && data.storeData.temples.size() <= 50 &&
         data.storeData.temples[0] is map &&
         data.templeCount == data.storeData.temples.size() &&
