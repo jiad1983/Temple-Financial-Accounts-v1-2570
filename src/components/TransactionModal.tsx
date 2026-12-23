@@ -155,8 +155,11 @@ export function TransactionModal({
 
   if (!open) return null;
 
+  const isEditingTransfer = Boolean(editingTx?.linkedTransfer);
   const availableCategories = editingTx
-    ? CATEGORY_OPTIONS.filter((c) => c.group !== 'transfer')
+    ? isEditingTransfer
+      ? CATEGORY_OPTIONS.filter((c) => c.group === 'transfer')
+      : CATEGORY_OPTIONS.filter((c) => c.group !== 'transfer')
     : CATEGORY_OPTIONS;
 
   const showBankSelect = category !== 'cash_income' && category !== 'cash_expense';
@@ -231,7 +234,11 @@ export function TransactionModal({
         <div className="flex items-center justify-between border-b border-[#ece3e7] px-5 py-3.5 dark:border-[#382930]">
           <div className="min-w-0">
             <h2 id="tx-modal-title" className="truncate text-base font-bold text-[#7d2e4c] dark:text-[#f6b8cd] sm:text-lg">
-              {editingTx ? 'แก้ไขรายการบัญชี' : 'บันทึกรายรับ-รายจ่ายด่วน'}
+              {isEditingTransfer
+                ? 'แก้ไขรายการโอนคู่กัน (แบบที่ 1 และ 2)'
+                : editingTx
+                  ? 'แก้ไขรายการบัญชี'
+                  : 'บันทึกรายรับ-รายจ่ายด่วน'}
             </h2>
             <p className="truncate text-xs text-[#6f5761] dark:text-[#cbb3bd]">
               {temple.settings.templeName} · เดือน {temple.settings.month} พ.ศ. {temple.settings.year}
@@ -497,9 +504,11 @@ export function TransactionModal({
                 <Wallet className="mt-0.5 h-4 w-4 shrink-0" />
               )}
               <span>
-                {category === 'deposit_to_bank'
-                  ? 'ระบบจะลงรายการคู่ให้อัตโนมัติ: จ่ายเงินสด (แบบที่ 1) และรับเงินเข้าธนาคารที่เลือก (แบบที่ 2)'
-                  : 'ระบบจะลงรายการคู่ให้อัตโนมัติ: จ่ายเงินจากธนาคารที่เลือก (แบบที่ 2) และรับเงินสด (แบบที่ 1)'}
+                {isEditingTransfer
+                  ? 'เมื่อบันทึกการแก้ไข ระบบจะอัปเดตให้ทั้งฝั่งแบบที่ 1 (เงินสด) และแบบที่ 2 (ธนาคารที่เลือก) พร้อมกันอัตโนมัติ เพื่อให้ยอดตรงกันเสมอ'
+                  : category === 'deposit_to_bank'
+                    ? 'ระบบจะลงรายการคู่ให้อัตโนมัติ: จ่ายเงินสด (แบบที่ 1) และรับเงินเข้าธนาคารที่เลือก (แบบที่ 2)'
+                    : 'ระบบจะลงรายการคู่ให้อัตโนมัติ: จ่ายเงินจากธนาคารที่เลือก (แบบที่ 2) และรับเงินสด (แบบที่ 1)'}
               </span>
             </div>
           )}

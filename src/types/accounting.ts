@@ -141,6 +141,13 @@ export interface EditingTxRef {
   id: string;
   source: 'cash' | 'bank';
   bankId: string;
+  linkedTransfer?: {
+    baseId: string;
+    cashItemId: string;
+    bankItemId: string;
+    bankId: string;
+    category: 'deposit_to_bank' | 'withdraw_from_bank';
+  };
 }
 
 export interface ConfirmState {

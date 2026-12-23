@@ -624,3 +624,174 @@ export function getLedgerPrintFontSizePt(rows: LedgerRow[]): 12 | 14 {
 export function getReportSigFontSizePt(bankCount: number): 14 | 16 {
   return bankCount > 5 ? 14 : 16;
 }
+
+export interface LinkedTransferInfo {
+  baseId: string;
+  category: 'deposit_to_bank' | 'withdraw_from_bank';
+  rawDesc: string;
+  cashItemId: string;
+  bankItemId: string;
+  bankId: string;
+  cashItem: TransactionItem;
+  bankItem: TransactionItem;
+}
+
+const TRANSFER_DESC_PREFIX_RE =
+  /^(?:นำเงินสดฝากธนาคาร|รับฝากเงินสดจากวัด|ถอนเงินจากธนาคาร|รับเงินสดจากการถอนธนาคาร)\s*\(([\s\S]*)\)$/;
+
+export function extractTransferRawDesc(desc: string): string {
+  const trimmed = String(desc || '').trim();
+  const match = trimmed.match(TRANSFER_DESC_PREFIX_RE);
+  return match ? match[1].trim() : trimmed;
+}
+
+/**
+ * Finds the matching counterpart entry for deposit_to_bank / withdraw_from_bank pairs
+ * created with `<baseId>-out` and `<baseId>-in` IDs (works for both historical and new records).
+ */
+export function findLinkedTransferPair(
+  temple: TempleData,
+  src: 'cash' | 'bank',
+  bankId: string,
+  item: TransactionItem
+): LinkedTransferInfo | null {
+  const id = String(item.id || '');
+  let baseId = '';
+  let counterId = '';
+  if (id.endsWith('-out')) {
+    baseId = id.slice(0, -4);
+    counterId = `${baseId}-in`;
+  } else if (id.endsWith('-in')) {
+    baseId = id.slice(0, -3);
+    counterId = `${baseId}-out`;
+  } else {
+    return null;
+  }
+  if (!baseId) return null;
+
+  if (src === 'cash') {
+    for (const b of temple.banks || []) {
+      const counter = (b.items || []).find((x) => x.id === counterId);
+      if (!counter) continue;
+      if (item.type === 'expense' && counter.type === 'income') {
+        return {
+          baseId,
+          category: 'deposit_to_bank',
+          rawDesc: extractTransferRawDesc(item.desc),
+          cashItemId: item.id,
+          bankItemId: counter.id,
+          bankId: b.id,
+          cashItem: item,
+          bankItem: counter,
+        };
+      }
+      if (item.type === 'income' && counter.type === 'expense') {
+        return {
+          baseId,
+          category: 'withdraw_from_bank',
+          rawDesc: extractTransferRawDesc(item.desc),
+          cashItemId: item.id,
+          bankItemId: counter.id,
+          bankId: b.id,
+          cashItem: item,
+          bankItem: counter,
+        };
+      }
+    }
+    return null;
+  }
+
+  const counter = (temple.cash?.items || []).find((x) => x.id === counterId);
+  if (!counter) return null;
+  const resolvedBankId =
+    bankId ||
+    temple.banks.find((b) => (b.items || []).some((x) => x.id === item.id))?.id ||
+    '';
+  if (!resolvedBankId) return null;
+
+  if (counter.type === 'expense' && item.type === 'income') {
+    return {
+      baseId,
+      category: 'deposit_to_bank',
+      rawDesc: extractTransferRawDesc(item.desc),
+      cashItemId: counter.id,
+      bankItemId: item.id,
+      bankId: resolvedBankId,
+      cashItem: counter,
+      bankItem: item,
+    };
+  }
+  if (item.type === 'expense' && counter.type === 'income') {
+    return {
+      baseId,
+      category: 'withdraw_from_bank',
+      rawDesc: extractTransferRawDesc(item.desc),
+      cashItemId: counter.id,
+      bankItemId: item.id,
+      bankId: resolvedBankId,
+      cashItem: counter,
+      bankItem: item,
+    };
+  }
+  return null;
+}
+
+export function buildTransferPairItems(params: {
+  baseId: string;
+  category: 'deposit_to_bank' | 'withdraw_from_bank';
+  day: number;
+  month: string;
+  year: string;
+  rawDesc: string;
+  receipt: string;
+  amount: number;
+}): { cashItem: TransactionItem; bankItem: TransactionItem } {
+  const cleanDesc = extractTransferRawDesc(params.rawDesc);
+  if (params.category === 'deposit_to_bank') {
+    return {
+      cashItem: {
+        id: `${params.baseId}-out`,
+        type: 'expense',
+        day: params.day,
+        month: params.month,
+        year: params.year,
+        desc: `นำเงินสดฝากธนาคาร (${cleanDesc})`,
+        receipt: params.receipt,
+        amount: params.amount,
+      },
+      bankItem: {
+        id: `${params.baseId}-in`,
+        type: 'income',
+        day: params.day,
+        month: params.month,
+        year: params.year,
+        desc: `รับฝากเงินสดจากวัด (${cleanDesc})`,
+        receipt: params.receipt,
+        amount: params.amount,
+      },
+    };
+  }
+  return {
+    bankItem: {
+      id: `${params.baseId}-out`,
+      type: 'expense',
+      day: params.day,
+      month: params.month,
+      year: params.year,
+      desc: `ถอนเงินจากธนาคาร (${cleanDesc})`,
+      receipt: params.receipt,
+      amount: params.amount,
+    },
+    cashItem: {
+      id: `${params.baseId}-in`,
+      type: 'income',
+      day: params.day,
+      month: params.month,
+      year: params.year,
+      desc: `รับเงินสดจากการถอนธนาคาร (${cleanDesc})`,
+      receipt: params.receipt,
+      amount: params.amount,
+    },
+  };
+}
+

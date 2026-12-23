@@ -94,12 +94,14 @@ import type {
   TransactionItem,
 } from './types/accounting';
 import {
+  buildTransferPairItems,
   calculateLedger,
   cascadeCarryForwardFromPeriod,
   computeSnapshotHash,
   createPeriodRecord,
   createTempleData,
   DEFAULT_DEVELOPER_INFO,
+  findLinkedTransferPair,
   formatMoney,
   getDefaultStore,
   getNextPeriodMeta,
@@ -859,6 +861,33 @@ export default function App() {
         showToast('เดือนนี้ปิดเดือนแล้ว กรุณาปลดล็อกเดือนก่อนแก้ไขรายการ');
         return;
       }
+      const linked = findLinkedTransferPair(temple, src, bankId, item);
+      if (linked) {
+        setTxEditing({
+          id: item.id,
+          source: src,
+          bankId: linked.bankId,
+          linkedTransfer: {
+            baseId: linked.baseId,
+            cashItemId: linked.cashItemId,
+            bankItemId: linked.bankItemId,
+            bankId: linked.bankId,
+            category: linked.category,
+          },
+        });
+        setTxCategory(linked.category);
+        setTxBankId(linked.bankId);
+        setTxInitialData({
+          day: Number(item.day) || 1,
+          month: item.month || temple.settings.month,
+          year: String(item.year || temple.settings.year),
+          desc: linked.rawDesc,
+          receipt: item.receipt || '',
+          amount: Number(item.amount || 0),
+        });
+        setTxOpen(true);
+        return;
+      }
       const cat: TransactionCategory =
         src === 'cash'
           ? item.type === 'expense'
@@ -880,7 +909,7 @@ export default function App() {
       });
       setTxOpen(true);
     },
-    [periodClosed, showToast, temple.selectedBankId, temple.banks, temple.settings.month, temple.settings.year]
+    [periodClosed, showToast, temple]
   );
 
   const openDuplicateTx = useCallback(
@@ -919,32 +948,63 @@ export default function App() {
         showToast('เดือนนี้ปิดเดือนแล้ว กรุณาปลดล็อกเดือนก่อนลบรายการ');
         return;
       }
+      const linked = findLinkedTransferPair(temple, src, bankId, item);
+      const bankName = linked
+        ? temple.banks.find((b) => b.id === linked.bankId)?.name || 'ธนาคาร'
+        : '';
+      const pairLabel =
+        linked?.category === 'deposit_to_bank' ? 'นำเงินสดฝากธนาคาร' : 'ถอนเงินจากธนาคาร';
+
       setConfirmState({
-        title: 'ยืนยันการลบรายการบัญชี',
-        message: `ต้องการลบรายการ "${item.desc}" จำนวน ${formatMoney(item.amount)} บาท ใช่หรือไม่?`,
-        confirmLabel: 'ยืนยันลบรายการ',
+        title: linked ? 'ยืนยันการลบรายการโอนคู่กัน' : 'ยืนยันการลบรายการบัญชี',
+        message: linked
+          ? `รายการนี้เชื่อมโยงกันระหว่างแบบที่ 1 และแบบที่ 2 (${pairLabel}: "${linked.rawDesc}" จำนวน ${formatMoney(item.amount)} บาท) ระบบจะลบทั้งฝั่งเงินสดและฝั่ง ธ.${bankName} พร้อมกันเพื่อให้ยอดตรงกัน ใช่หรือไม่?`
+          : `ต้องการลบรายการ "${item.desc}" จำนวน ${formatMoney(item.amount)} บาท ใช่หรือไม่?`,
+        confirmLabel: linked ? 'ลบทั้งสองฝั่งพร้อมกัน' : 'ยืนยันลบรายการ',
         tone: 'danger',
         onConfirm: () => {
-          updateActiveTemple((p) => ({
-            ...p,
-            cash: src === 'cash' ? { ...p.cash, items: p.cash.items.filter((x) => x.id !== item.id) } : p.cash,
-            banks:
-              src === 'bank'
-                ? p.banks.map((b) =>
-                    b.id === bankId ? { ...b, items: b.items.filter((x) => x.id !== item.id) } : b
-                  )
-                : p.banks,
-          }));
+          updateActiveTemple((p) => {
+            if (linked) {
+              return {
+                ...p,
+                cash: {
+                  ...p.cash,
+                  items: p.cash.items.filter((x) => x.id !== linked.cashItemId),
+                },
+                banks: p.banks.map((b) =>
+                  b.id === linked.bankId
+                    ? { ...b, items: b.items.filter((x) => x.id !== linked.bankItemId) }
+                    : b
+                ),
+              };
+            }
+            return {
+              ...p,
+              cash:
+                src === 'cash'
+                  ? { ...p.cash, items: p.cash.items.filter((x) => x.id !== item.id) }
+                  : p.cash,
+              banks:
+                src === 'bank'
+                  ? p.banks.map((b) =>
+                      b.id === bankId
+                        ? { ...b, items: b.items.filter((x) => x.id !== item.id) }
+                        : b
+                    )
+                  : p.banks,
+            };
+          });
           const hasLaterPeriod = Object.keys(temple.periods || {}).some((k) => k > activePeriodKey);
+          const suffix = hasLaterPeriod ? ' (อัปเดตยอดยกมาเดือนถัดไปแล้ว)' : '';
           showToast(
-            hasLaterPeriod
-              ? 'ลบรายการเรียบร้อยแล้ว (อัปเดตยอดยกมาเดือนถัดไปแล้ว)'
-              : 'ลบรายการเรียบร้อยแล้ว'
+            (linked
+              ? 'ลบรายการโอนคู่กันทั้งแบบที่ 1 และแบบที่ 2 เรียบร้อยแล้ว'
+              : 'ลบรายการเรียบร้อยแล้ว') + suffix
           );
         },
       });
     },
-    [periodClosed, showToast, updateActiveTemple, temple.periods, activePeriodKey]
+    [periodClosed, showToast, updateActiveTemple, temple, activePeriodKey]
   );
 
   const handleSubmitTx = useCallback(
@@ -959,6 +1019,110 @@ export default function App() {
         if (editing) {
           const samePeriod =
             payload.month === p.settings.month && String(payload.year) === String(p.settings.year);
+          const linked = editing.linkedTransfer;
+
+          if (linked) {
+            // Remove both old counterpart items cleanly before re-inserting updated pair
+            nextCash = nextCash.filter((x) => x.id !== linked.cashItemId);
+            nextBanks = nextBanks.map((b) =>
+              b.id === linked.bankId
+                ? { ...b, items: b.items.filter((x) => x.id !== linked.bankItemId) }
+                : b
+            );
+
+            const pairCategory: 'deposit_to_bank' | 'withdraw_from_bank' =
+              payload.category === 'withdraw_from_bank' ? 'withdraw_from_bank' : 'deposit_to_bank';
+            const { cashItem, bankItem } = buildTransferPairItems({
+              baseId: linked.baseId,
+              category: pairCategory,
+              day: payload.day,
+              month: payload.month,
+              year: payload.year,
+              rawDesc: payload.desc,
+              receipt: payload.receipt,
+              amount: payload.amount,
+            });
+
+            if (samePeriod) {
+              nextCash.push(cashItem);
+              if (bankIdx >= 0) {
+                nextBanks[bankIdx].items.push(bankItem);
+              }
+              return { ...p, cash: { ...p.cash, items: nextCash }, banks: nextBanks };
+            }
+
+            // Cross-month edit for linked transfer pair: move both sides atomically and cascade
+            const currentKey = getPeriodKey(p.settings.month, p.settings.year);
+            const targetKey = getPeriodKey(payload.month, payload.year);
+            const nextPeriods = { ...p.periods };
+            nextPeriods[currentKey] = {
+              ...(nextPeriods[currentKey] || createPeriodRecord(p.settings.month, p.settings.year)),
+              key: currentKey,
+              month: p.settings.month,
+              year: String(p.settings.year),
+              openingCash: Number(p.cash.carryForward || 0),
+              openingBanks: Object.fromEntries(nextBanks.map((b) => [b.id, Number(b.carryForward || 0)])),
+              cashItems: nextCash,
+              bankItems: Object.fromEntries(nextBanks.map((b) => [b.id, [...b.items]])),
+            };
+
+            const targetRec =
+              nextPeriods[targetKey] ||
+              createPeriodRecord(
+                payload.month,
+                payload.year,
+                0,
+                nextBanks.map((b) => ({ id: b.id, opening: 0 })),
+                [],
+                {},
+                false
+              );
+            const targetCashItems = Array.isArray(targetRec.cashItems) ? [...targetRec.cashItems] : [];
+            const targetBanks = nextBanks.map((b) => ({
+              ...b,
+              carryForward: Number(targetRec.openingBanks?.[b.id] ?? 0),
+              items: Array.isArray(targetRec.bankItems?.[b.id]) ? [...targetRec.bankItems[b.id]] : [],
+            }));
+
+            targetCashItems.push(cashItem);
+            const tbIdx = targetBanks.findIndex((b) => b.id === targetBankId);
+            if (tbIdx >= 0) {
+              targetBanks[tbIdx].items.push(bankItem);
+            }
+
+            nextPeriods[targetKey] = {
+              ...targetRec,
+              key: targetKey,
+              month: payload.month,
+              year: String(payload.year),
+              openingCash: Number(targetRec.openingCash ?? 0),
+              openingBanks: Object.fromEntries(targetBanks.map((b) => [b.id, Number(b.carryForward || 0)])),
+              cashItems: targetCashItems,
+              bankItems: Object.fromEntries(targetBanks.map((b) => [b.id, [...b.items]])),
+            };
+
+            const earliestKey = currentKey < targetKey ? currentKey : targetKey;
+            const cascadedPeriods = cascadeCarryForwardFromPeriod(
+              nextPeriods,
+              earliestKey,
+              targetBanks.map((b) => b.id)
+            ).periods;
+            const finalTarget = cascadedPeriods[targetKey] || nextPeriods[targetKey];
+
+            return {
+              ...p,
+              years: Array.from(new Set([...(p.years || []), String(payload.year)])),
+              settings: { ...p.settings, month: payload.month, year: String(payload.year) },
+              cash: { carryForward: Number(finalTarget.openingCash ?? 0), items: [...(finalTarget.cashItems || [])] },
+              banks: targetBanks.map((b) => ({
+                ...b,
+                carryForward: Number(finalTarget.openingBanks?.[b.id] ?? 0),
+                items: Array.isArray(finalTarget.bankItems?.[b.id]) ? [...finalTarget.bankItems[b.id]] : [],
+              })),
+              periods: cascadedPeriods,
+            };
+          }
+
           if (editing.source === 'cash') {
             nextCash = nextCash.filter((x) => x.id !== editing.id);
           } else {
@@ -1111,52 +1275,21 @@ export default function App() {
               receipt: payload.receipt,
               amount: payload.amount,
             });
-          } else if (payload.category === 'deposit_to_bank') {
-            cashList.push({
-              id: `${id}-out`,
-              type: 'expense',
+          } else if (payload.category === 'deposit_to_bank' || payload.category === 'withdraw_from_bank') {
+            const { cashItem, bankItem } = buildTransferPairItems({
+              baseId: id,
+              category: payload.category,
               day: payload.day,
               month: payload.month,
               year: payload.year,
-              desc: `นำเงินสดฝากธนาคาร (${payload.desc})`,
+              rawDesc: payload.desc,
               receipt: payload.receipt,
               amount: payload.amount,
             });
+            cashList.push(cashItem);
             if (bIdx >= 0) {
-              bankList[bIdx].items.push({
-                id: `${id}-in`,
-                type: 'income',
-                day: payload.day,
-                month: payload.month,
-                year: payload.year,
-                desc: `รับฝากเงินสดจากวัด (${payload.desc})`,
-                receipt: payload.receipt,
-                amount: payload.amount,
-              });
+              bankList[bIdx].items.push(bankItem);
             }
-          } else if (payload.category === 'withdraw_from_bank') {
-            if (bIdx >= 0) {
-              bankList[bIdx].items.push({
-                id: `${id}-out`,
-                type: 'expense',
-                day: payload.day,
-                month: payload.month,
-                year: payload.year,
-                desc: `ถอนเงินจากธนาคาร (${payload.desc})`,
-                receipt: payload.receipt,
-                amount: payload.amount,
-              });
-            }
-            cashList.push({
-              id: `${id}-in`,
-              type: 'income',
-              day: payload.day,
-              month: payload.month,
-              year: payload.year,
-              desc: `รับเงินสดจากการถอนธนาคาร (${payload.desc})`,
-              receipt: payload.receipt,
-              amount: payload.amount,
-            });
           }
         };
 
@@ -1236,9 +1369,11 @@ export default function App() {
       const hasLaterPeriod = Object.keys(temple.periods || {}).some((k) => k > targetPeriodKey);
       const suffix = hasLaterPeriod ? ' (อัปเดตยอดยกมาเดือนถัดไปแล้ว)' : '';
       showToast(
-        (editing
-          ? 'แก้ไขรายการเรียบร้อยแล้ว'
-          : `บันทึก "${payload.desc}" ${formatMoney(payload.amount)} บาทแล้ว`) + suffix
+        (editing?.linkedTransfer
+          ? 'แก้ไขรายการโอนคู่กันทั้งแบบที่ 1 และแบบที่ 2 เรียบร้อยแล้ว'
+          : editing
+            ? 'แก้ไขรายการเรียบร้อยแล้ว'
+            : `บันทึก "${payload.desc}" ${formatMoney(payload.amount)} บาทแล้ว`) + suffix
       );
     },
     [txEditing, temple.periods, updateActiveTemple, showToast]
