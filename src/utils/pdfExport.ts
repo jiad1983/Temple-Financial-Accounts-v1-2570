@@ -80,23 +80,25 @@ function buildPdfPrintStyles(): string {
     }
     .sheet-header-block {
       text-align: center;
-      margin-bottom: 4px;
-      line-height: 1.12;
+      margin-bottom: 5px;
+      line-height: 1.3;
     }
     .sheet-header-block h2,
     .sheet-header-line {
       margin: 0;
+      padding: 1px 0;
       font-size: 16pt;
       font-weight: 700;
-      line-height: 1.12;
+      line-height: 1.3;
+      overflow: visible;
     }
     .sheet-header-line.is-regular {
       font-weight: 400;
     }
     .pdf-landscape .sheet-header-line {
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      overflow: visible;
+      text-overflow: clip;
     }
 
     table.official-table {
