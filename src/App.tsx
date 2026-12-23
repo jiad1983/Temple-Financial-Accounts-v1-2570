@@ -51,7 +51,6 @@ import {
   formatAuthError,
   isQuotaError,
   isSyntheticEmail,
-  loadCloudWorkspace,
   loadGlobalDeveloperInfo,
   refreshUserVerification,
   resendVerificationEmail,
@@ -65,11 +64,17 @@ import {
   signUpWithEmail,
   submitTempleRegistration,
   subscribeAllRegistrations,
+  subscribeCloudWorkspace,
   subscribeOwnRegistration,
   updateOwnRegistration,
   WorkspaceTooLargeError,
   type RegistrationFormInput,
 } from './lib/firebase';
+import {
+  haveSyncedDataChanges,
+  mergeStoresThreeWay,
+  preserveLocalView,
+} from './utils/syncMerge';
 import type {
   AccountingStore,
   BackupSnapshot,
@@ -196,6 +201,11 @@ export default function App() {
   const pendingSaveRef = useRef(false);
   const storeRef = useRef<AccountingStore>(store);
   const lastRemoteUpdatedAtMsRef = useRef<number | null>(null);
+  const lastSyncedStoreRef = useRef<AccountingStore | null>(null);
+  const isSeedingCloudRef = useRef(false);
+  const syncNoticeAtRef = useRef(0);
+  const myRegistrationRef = useRef<TempleRegistration | null | undefined>(myRegistration);
+  const showToastRef = useRef<(msg: string, duration?: number) => void>(() => {});
   const sizeWarnedRef = useRef(false);
   const loadedCloudUidRef = useRef<string | null>(null);
   const [globalDeveloper, setGlobalDeveloper] = useState<DeveloperInfo | null>(null);
@@ -207,6 +217,10 @@ export default function App() {
   useEffect(() => {
     storeRef.current = store;
   }, [store]);
+
+  useEffect(() => {
+    myRegistrationRef.current = myRegistration;
+  }, [myRegistration]);
 
   // Mobile drawers
   const [mobileFormsOpen, setMobileFormsOpen] = useState(false);
@@ -308,6 +322,10 @@ export default function App() {
       setRegError('');
       loadedCloudUidRef.current = null;
       cloudExistsRef.current = false;
+      lastRemoteUpdatedAtMsRef.current = null;
+      lastSyncedStoreRef.current = null;
+      pendingSaveRef.current = false;
+      isSeedingCloudRef.current = false;
       setCloudReady(false);
       setCloudStatus('idle');
       if (nextUser) {
@@ -367,76 +385,159 @@ export default function App() {
 
   const isApprovedAccount = !!(user && (isAdmin || myRegistration?.status === 'approved'));
 
-  // Load cloud workspace once when approved account or admin enters workspace
+  // Subscribe to cloud workspace in real time for approved accounts & admin
   useEffect(() => {
     if (!authReady || !user || !isApprovedAccount) return;
-    if (loadedCloudUidRef.current === user.uid) return;
-    loadedCloudUidRef.current = user.uid;
 
     let cancelled = false;
-    (async () => {
-      try {
-        const remote = await loadCloudWorkspace(user.uid);
+    const notifySynced = (msg: string) => {
+      const now = Date.now();
+      if (now - syncNoticeAtRef.current > 4000) {
+        syncNoticeAtRef.current = now;
+        showToastRef.current(msg, 2800);
+      }
+    };
+
+    const unsub = subscribeCloudWorkspace(
+      user.uid,
+      (remote, meta) => {
         if (cancelled) return;
-        if (remote) {
-          cloudExistsRef.current = true;
-          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
-          pendingSaveRef.current = false;
-          skipNextCloudSaveRef.current = true;
-          const normalized = remote.store.temples.map((t) => normalizeTemplePeriods(t));
-          const activeId = normalized.some((t) => t.id === remote.store.activeTempleId)
-            ? remote.store.activeTempleId
-            : normalized[0].id;
-          setStore({
-            activeTempleId: activeId,
-            temples: normalized,
-            developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.store.developer || {}) },
-          });
-          setCloudReady(true);
-          setCloudStatus('saved');
-        } else {
-          // Brand new approved temple gets a fresh store named after their registration;
-          // admin keeps current local data on first cloud seed.
+        // Ignore optimistic echoes from this device's own in-flight writes
+        if (meta.hasPendingWrites) return;
+
+        if (!remote) {
+          if (cloudExistsRef.current || isSeedingCloudRef.current) return;
+          isSeedingCloudRef.current = true;
+          const reg = myRegistrationRef.current;
           const seedStore: AccountingStore =
-            !isAdmin && myRegistration
+            !isAdmin && reg
               ? {
                   activeTempleId: 'temple-1',
                   temples: [
                     createTempleData(
                       'temple-1',
-                      myRegistration.templeName,
-                      myRegistration.templeAddress || ''
+                      reg.templeName,
+                      reg.templeAddress || ''
                     ),
                   ],
                   developer: { ...DEFAULT_DEVELOPER_INFO },
                 }
               : loadStore();
+          loadedCloudUidRef.current = user.uid;
+          lastSyncedStoreRef.current = seedStore;
           skipNextCloudSaveRef.current = true;
           setStore(seedStore);
-          const savedMeta = await saveCloudWorkspace(user.uid, seedStore, true, null);
-          if (!cancelled) {
-            cloudExistsRef.current = true;
-            lastRemoteUpdatedAtMsRef.current = savedMeta.updatedAtMs;
-            pendingSaveRef.current = false;
-            setCloudReady(true);
-            setCloudStatus('saved');
-          }
+          void saveCloudWorkspace(user.uid, seedStore, true, null, null)
+            .then((savedMeta) => {
+              if (cancelled) return;
+              cloudExistsRef.current = true;
+              lastRemoteUpdatedAtMsRef.current = savedMeta.updatedAtMs;
+              lastSyncedStoreRef.current = savedMeta.mergedStore;
+              pendingSaveRef.current = false;
+              setCloudReady(true);
+              setCloudStatus('saved');
+            })
+            .catch((err) => {
+              if (cancelled) return;
+              setCloudReady(true);
+              setCloudStatus('error');
+              if (isQuotaError(err)) {
+                console.warn('Firestore quota exceeded on workspace seed');
+              }
+            })
+            .finally(() => {
+              isSeedingCloudRef.current = false;
+            });
+          return;
         }
-      } catch (err) {
-        if (!cancelled) {
+
+        const isInitialLoad = loadedCloudUidRef.current !== user.uid;
+        if (isInitialLoad) {
+          loadedCloudUidRef.current = user.uid;
+          cloudExistsRef.current = true;
+          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+          const normalized = remote.store.temples.map((t) => normalizeTemplePeriods(t));
+          const activeId = normalized.some((t) => t.id === remote.store.activeTempleId)
+            ? remote.store.activeTempleId
+            : normalized[0].id;
+          const nextStore: AccountingStore = {
+            activeTempleId: activeId,
+            temples: normalized,
+            developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.store.developer || {}) },
+          };
+          lastSyncedStoreRef.current = nextStore;
+          pendingSaveRef.current = false;
+          skipNextCloudSaveRef.current = true;
+          setStore(nextStore);
           setCloudReady(true);
-          setCloudStatus('error');
-          if (isQuotaError(err)) {
-            console.warn('Firestore quota exceeded on workspace load');
-          }
+          setCloudStatus('saved');
+          return;
+        }
+
+        // Ignore older/duplicate snapshots already reflected locally
+        if (
+          typeof remote.updatedAtMs === 'number' &&
+          typeof lastRemoteUpdatedAtMsRef.current === 'number' &&
+          remote.updatedAtMs <= lastRemoteUpdatedAtMsRef.current
+        ) {
+          return;
+        }
+
+        const normalizedRemote: AccountingStore = {
+          activeTempleId: remote.store.activeTempleId,
+          temples: remote.store.temples.map((t) => normalizeTemplePeriods(t)),
+          developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.store.developer || {}) },
+        };
+
+        // Ignore if shared accounting data is identical to our last synced state
+        if (!haveSyncedDataChanges(lastSyncedStoreRef.current, normalizedRemote)) {
+          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+          return;
+        }
+
+        const hasUnsavedLocal =
+          pendingSaveRef.current ||
+          haveSyncedDataChanges(lastSyncedStoreRef.current, storeRef.current);
+
+        if (!hasUnsavedLocal) {
+          // Clean remote update from another device: apply live while keeping local month/bank view
+          const nextView = preserveLocalView(normalizedRemote, storeRef.current);
+          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+          lastSyncedStoreRef.current = normalizedRemote;
+          skipNextCloudSaveRef.current = true;
+          setStore(nextView);
+          setCloudStatus('saved');
+          notifySynced('ซิงค์ข้อมูลล่าสุดจากอีกเครื่องแล้ว');
+        } else {
+          // Simultaneous edit on this device and another device: merge cleanly right away
+          const merged = mergeStoresThreeWay(
+            lastSyncedStoreRef.current,
+            storeRef.current,
+            normalizedRemote
+          );
+          const nextView = preserveLocalView(merged, storeRef.current);
+          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+          lastSyncedStoreRef.current = normalizedRemote;
+          // Do not skip next cloud save so the merged local edit commits to Firestore
+          setStore(nextView);
+          notifySynced('รวมรายการจากอีกเครื่องอัตโนมัติแล้ว');
+        }
+      },
+      (err) => {
+        if (cancelled) return;
+        setCloudReady(true);
+        setCloudStatus('error');
+        if (isQuotaError(err)) {
+          console.warn('Firestore quota exceeded on workspace subscribe');
         }
       }
-    })();
+    );
 
     return () => {
       cancelled = true;
+      unsub();
     };
-  }, [authReady, user, isApprovedAccount, isAdmin, myRegistration]);
+  }, [authReady, user, isApprovedAccount, isAdmin]);
 
   // Save local offline cache only for approved accounts & admin after cloud state is ready
   useEffect(() => {
@@ -468,11 +569,19 @@ export default function App() {
     }, duration);
   }, []);
 
-  // Debounced cloud save for approved accounts & admin (>= 1.5s)
+  useEffect(() => {
+    showToastRef.current = showToast;
+  }, [showToast]);
+
+  // Debounced cloud save with automatic 3-way conflict-free merge (1s)
   useEffect(() => {
     if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
     if (skipNextCloudSaveRef.current) {
       skipNextCloudSaveRef.current = false;
+      return;
+    }
+    // Skip writes when only local view state changed (switching month/year/bank/temple)
+    if (!haveSyncedDataChanges(lastSyncedStoreRef.current, store)) {
       return;
     }
     if (cloudSaveTimerRef.current) {
@@ -482,17 +591,41 @@ export default function App() {
     setCloudStatus('saving');
     cloudSaveTimerRef.current = window.setTimeout(async () => {
       cloudSaveTimerRef.current = null;
+      const baseSnapshot = lastSyncedStoreRef.current;
+      const localSnapshot = storeRef.current;
       try {
         const result = await saveCloudWorkspace(
           user.uid,
-          storeRef.current,
+          localSnapshot,
           !cloudExistsRef.current,
-          lastRemoteUpdatedAtMsRef.current
+          lastRemoteUpdatedAtMsRef.current,
+          baseSnapshot
         );
         cloudExistsRef.current = true;
         lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
-        pendingSaveRef.current = false;
-        setCloudStatus('saved');
+        lastSyncedStoreRef.current = result.mergedStore;
+
+        const hasNewerLocalEdits = haveSyncedDataChanges(localSnapshot, storeRef.current);
+        if (result.wasMerged) {
+          const nextMergedView = hasNewerLocalEdits
+            ? preserveLocalView(
+                mergeStoresThreeWay(localSnapshot, storeRef.current, result.mergedStore),
+                storeRef.current
+              )
+            : preserveLocalView(result.mergedStore, storeRef.current);
+          if (!hasNewerLocalEdits) {
+            skipNextCloudSaveRef.current = true;
+          }
+          setStore(nextMergedView);
+          const now = Date.now();
+          if (now - syncNoticeAtRef.current > 4000) {
+            syncNoticeAtRef.current = now;
+            showToast('รวมรายการจากอีกเครื่องอัตโนมัติแล้ว', 2800);
+          }
+        }
+
+        pendingSaveRef.current = hasNewerLocalEdits;
+        setCloudStatus(hasNewerLocalEdits ? 'saving' : 'saved');
         if (result.sizeBytes >= WORKSPACE_WARN_BYTES && !sizeWarnedRef.current) {
           sizeWarnedRef.current = true;
           showToast(
@@ -503,39 +636,6 @@ export default function App() {
       } catch (err) {
         if (err instanceof CloudConflictError) {
           setCloudStatus('conflict');
-          setConfirmState({
-            title: 'พบข้อมูลใหม่กว่าจากอุปกรณ์อื่น',
-            message:
-              'บัญชีนี้มีการบันทึกข้อมูลจากอีกเครื่องหนึ่งแล้ว เพื่อป้องกันการบันทึกทับข้อมูลล่าสุด ต้องการโหลดข้อมูลล่าสุดจากคลาวด์หรือไม่?',
-            confirmLabel: 'โหลดข้อมูลล่าสุด',
-            tone: 'primary',
-            onConfirm: () => {
-              void (async () => {
-                try {
-                  const latest = await loadCloudWorkspace(user.uid);
-                  if (latest) {
-                    cloudExistsRef.current = true;
-                    lastRemoteUpdatedAtMsRef.current = latest.updatedAtMs;
-                    pendingSaveRef.current = false;
-                    skipNextCloudSaveRef.current = true;
-                    const normalized = latest.store.temples.map((t) => normalizeTemplePeriods(t));
-                    const activeId = normalized.some((t) => t.id === latest.store.activeTempleId)
-                      ? latest.store.activeTempleId
-                      : normalized[0].id;
-                    setStore({
-                      activeTempleId: activeId,
-                      temples: normalized,
-                      developer: { ...DEFAULT_DEVELOPER_INFO, ...(latest.store.developer || {}) },
-                    });
-                    setCloudStatus('saved');
-                    showToast('โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว');
-                  }
-                } catch {
-                  showToast('ไม่สามารถโหลดข้อมูลล่าสุดได้ กรุณาตรวจสอบอินเทอร์เน็ตครับ');
-                }
-              })();
-            },
-          });
         } else if (err instanceof WorkspaceTooLargeError) {
           setCloudStatus('error');
           showToast(err.message, 7000);
@@ -543,7 +643,7 @@ export default function App() {
           setCloudStatus('error');
         }
       }
-    }, 1500);
+    }, 1000);
     return () => {
       if (cloudSaveTimerRef.current) {
         window.clearTimeout(cloudSaveTimerRef.current);
@@ -962,7 +1062,7 @@ export default function App() {
           };
         }
 
-        const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const samePeriod = payload.month === p.settings.month && String(payload.year) === String(p.settings.year);
 
         const pushNewItems = (cashList: TransactionItem[], bankList: BankAccount[]) => {
@@ -1746,10 +1846,12 @@ export default function App() {
           user.uid,
           storeRef.current,
           !cloudExistsRef.current,
-          lastRemoteUpdatedAtMsRef.current
+          lastRemoteUpdatedAtMsRef.current,
+          lastSyncedStoreRef.current
         );
         cloudExistsRef.current = true;
         lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
+        lastSyncedStoreRef.current = result.mergedStore;
         pendingSaveRef.current = false;
         setCloudStatus('saved');
       } catch (err) {
@@ -2157,7 +2259,7 @@ export default function App() {
                         ? ' · ข้อมูลชนกัน'
                         : cloudStatus === 'error'
                           ? ' · บันทึกคลาวด์ไม่สำเร็จ'
-                          : ' · ซิงก์ออนไลน์'}
+                          : ' · ซิงก์สดออนไลน์'}
                   </span>
                 </div>
               </div>

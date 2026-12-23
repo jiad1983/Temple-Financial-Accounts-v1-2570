@@ -31,6 +31,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { AccountingStore, DeveloperInfo, RegistrationStatus, TempleRegistration } from '../types/accounting';
 import { estimateUtf8Bytes, WORKSPACE_LIMIT_BYTES } from '../utils/accounting';
+import { mergeStoresThreeWay } from '../utils/syncMerge';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -478,6 +479,8 @@ export interface LoadedCloudWorkspace {
 export interface SaveCloudWorkspaceResult {
   updatedAtMs: number | null;
   sizeBytes: number;
+  mergedStore: AccountingStore;
+  wasMerged: boolean;
 }
 
 function readTimestampMs(val: unknown): number | null {
@@ -485,6 +488,19 @@ function readTimestampMs(val: unknown): number | null {
     return (val as { toMillis: () => number }).toMillis();
   }
   return null;
+}
+
+function sanitizeStoreForCloud(store: AccountingStore): AccountingStore {
+  const safeTemples = store.temples.slice(0, 50);
+  const rawActiveId = clampStr(store.activeTempleId || safeTemples[0]?.id || 'temple-1', 100);
+  const activeTempleId = safeTemples.some((t) => t.id === rawActiveId)
+    ? rawActiveId
+    : clampStr(safeTemples[0]?.id || 'temple-1', 100);
+  return stripUndefined({
+    activeTempleId,
+    temples: safeTemples,
+    ...(store.developer ? { developer: store.developer } : {}),
+  });
 }
 
 export async function loadCloudWorkspace(ownerId: string): Promise<LoadedCloudWorkspace | null> {
@@ -506,67 +522,139 @@ export async function loadCloudWorkspace(ownerId: string): Promise<LoadedCloudWo
   }
 }
 
+export function subscribeCloudWorkspace(
+  ownerId: string,
+  onUpdate: (
+    remote: LoadedCloudWorkspace | null,
+    meta: { hasPendingWrites: boolean; fromCache: boolean }
+  ) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `templeWorkspaces/${ownerId}`;
+  return onSnapshot(
+    doc(db, 'templeWorkspaces', ownerId),
+    (snap) => {
+      const meta = {
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+        fromCache: snap.metadata.fromCache,
+      };
+      if (!snap.exists()) {
+        onUpdate(null, meta);
+        return;
+      }
+      const data = snap.data();
+      const storeData = data.storeData as AccountingStore | undefined;
+      if (storeData && Array.isArray(storeData.temples) && storeData.temples.length > 0) {
+        onUpdate(
+          {
+            store: storeData,
+            updatedAtMs: readTimestampMs(data.updatedAt),
+          },
+          meta
+        );
+      } else {
+        onUpdate(null, meta);
+      }
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
 export async function saveCloudWorkspace(
   ownerId: string,
   store: AccountingStore,
   isNewDoc: boolean,
-  expectedUpdatedAtMs?: number | null
+  expectedUpdatedAtMs?: number | null,
+  mergeBase?: AccountingStore | null
 ): Promise<SaveCloudWorkspaceResult> {
   const path = `templeWorkspaces/${ownerId}`;
-  const cleanStore = stripUndefined({
-    activeTempleId: clampStr(store.activeTempleId || store.temples[0]?.id || 'temple-1', 100),
-    temples: store.temples.slice(0, 50),
-    ...(store.developer ? { developer: store.developer } : {}),
-  });
+  const cleanStore = sanitizeStoreForCloud(store);
 
-  // Estimate Firestore document size conservatively (+2 KB overhead for wrapper fields & keys)
-  const sizeBytes = estimateUtf8Bytes(JSON.stringify(cleanStore)) + 2048;
-  if (sizeBytes > WORKSPACE_LIMIT_BYTES) {
-    throw new WorkspaceTooLargeError(sizeBytes);
+  const initialSizeBytes = estimateUtf8Bytes(JSON.stringify(cleanStore)) + 2048;
+  if (initialSizeBytes > WORKSPACE_LIMIT_BYTES) {
+    throw new WorkspaceTooLargeError(initialSizeBytes);
   }
 
-  const payload = {
-    ownerId,
-    activeTempleId: cleanStore.activeTempleId,
-    templeCount: cleanStore.temples.length,
-    storeData: cleanStore,
-    updatedAt: serverTimestamp(),
-  };
-
   const docRef = doc(db, 'templeWorkspaces', ownerId);
+  let committedStore = cleanStore;
+  let committedSizeBytes = initialSizeBytes;
+  let wasMerged = false;
 
   try {
     if (isNewDoc) {
-      await setDoc(docRef, payload);
+      await setDoc(docRef, {
+        ownerId,
+        activeTempleId: cleanStore.activeTempleId,
+        templeCount: cleanStore.temples.length,
+        storeData: cleanStore,
+        updatedAt: serverTimestamp(),
+      });
     } else {
       await runTransaction(db, async (tx) => {
+        // Reset per transaction retry so state stays deterministic
+        committedStore = cleanStore;
+        committedSizeBytes = initialSizeBytes;
+        wasMerged = false;
+
         const snap = await tx.get(docRef);
         if (!snap.exists()) {
-          tx.set(docRef, payload);
+          tx.set(docRef, {
+            ownerId,
+            activeTempleId: cleanStore.activeTempleId,
+            templeCount: cleanStore.temples.length,
+            storeData: cleanStore,
+            updatedAt: serverTimestamp(),
+          });
           return;
         }
-        const serverMs = readTimestampMs(snap.data().updatedAt);
+
+        const data = snap.data();
+        const serverMs = readTimestampMs(data.updatedAt);
+        const serverStore = data.storeData as AccountingStore | undefined;
+
         if (
+          serverStore &&
+          Array.isArray(serverStore.temples) &&
+          serverStore.temples.length > 0 &&
           typeof expectedUpdatedAtMs === 'number' &&
           typeof serverMs === 'number' &&
           serverMs > expectedUpdatedAtMs
         ) {
-          throw new CloudConflictError();
+          // Concurrent edit detected: perform automatic 3-way conflict-free merge
+          const merged = sanitizeStoreForCloud(
+            mergeStoresThreeWay(mergeBase, cleanStore, serverStore)
+          );
+          const mergedSizeBytes = estimateUtf8Bytes(JSON.stringify(merged)) + 2048;
+          if (mergedSizeBytes > WORKSPACE_LIMIT_BYTES) {
+            throw new WorkspaceTooLargeError(mergedSizeBytes);
+          }
+          committedStore = merged;
+          committedSizeBytes = mergedSizeBytes;
+          wasMerged = true;
         }
+
         tx.update(docRef, {
-          activeTempleId: payload.activeTempleId,
-          templeCount: payload.templeCount,
-          storeData: payload.storeData,
-          updatedAt: payload.updatedAt,
+          activeTempleId: committedStore.activeTempleId,
+          templeCount: committedStore.temples.length,
+          storeData: committedStore,
+          updatedAt: serverTimestamp(),
         });
       });
     }
 
-    // Read committed server timestamp once so subsequent saves never self-conflict
+    // Read committed server timestamp once so subsequent saves start from the exact server revision
     const fresh = await getDoc(docRef);
     return {
       updatedAtMs: fresh.exists() ? readTimestampMs(fresh.data().updatedAt) : expectedUpdatedAtMs ?? null,
-      sizeBytes,
+      sizeBytes: committedSizeBytes,
+      mergedStore: committedStore,
+      wasMerged,
     };
   } catch (error) {
     if (error instanceof CloudConflictError || error instanceof WorkspaceTooLargeError) {
