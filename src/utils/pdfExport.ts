@@ -19,8 +19,10 @@ export type PdfExportMode = 'cash' | 'bank_single' | 'bank_all' | 'report';
 
 const PX_PER_MM = 96 / 25.4;
 const MARGIN_MM = 10;
+const CONTINUATION_TOP_MARGIN_MM = 20;
 const LANDSCAPE_W_MM = 297 - MARGIN_MM * 2; // 277mm
 const LANDSCAPE_H_MM = 210 - MARGIN_MM * 2; // 190mm
+const LANDSCAPE_CONT_H_MM = 210 - CONTINUATION_TOP_MARGIN_MM - MARGIN_MM; // 180mm
 const PORTRAIT_W_MM = 210 - MARGIN_MM * 2; // 190mm
 const PORTRAIT_H_MM = 297 - MARGIN_MM * 2; // 277mm
 
@@ -578,13 +580,17 @@ function addCanvasPageToPdf(
   pdf: jsPDF,
   canvas: HTMLCanvasElement,
   orientation: 'landscape' | 'portrait',
-  isFirstPage: boolean
+  isFirstPage: boolean,
+  topMarginMm = MARGIN_MM
 ): void {
   if (!isFirstPage) {
     pdf.addPage('a4', orientation);
   }
   const maxW = orientation === 'landscape' ? LANDSCAPE_W_MM : PORTRAIT_W_MM;
-  const maxH = orientation === 'landscape' ? LANDSCAPE_H_MM : PORTRAIT_H_MM;
+  const maxH =
+    orientation === 'landscape'
+      ? 210 - topMarginMm - MARGIN_MM
+      : 297 - topMarginMm - MARGIN_MM;
 
   let drawW = maxW;
   let drawH = (canvas.height * drawW) / canvas.width;
@@ -594,7 +600,7 @@ function addCanvasPageToPdf(
   }
 
   const x = MARGIN_MM + (maxW - drawW) / 2;
-  const y = MARGIN_MM;
+  const y = topMarginMm;
   const imgData = canvas.toDataURL('image/png');
   pdf.addImage(imgData, 'PNG', x, y, drawW, drawH, undefined, 'FAST');
 }
@@ -616,7 +622,8 @@ async function renderLedgerPagesToPdf(
   const sigFontSizePt = printFontSizePt === 14 ? 16 : 14;
 
   const pageWPx = Math.round(LANDSCAPE_W_MM * PX_PER_MM);
-  const contentMaxHPx = Math.floor(LANDSCAPE_H_MM * PX_PER_MM) - 6;
+  const firstPageMaxHPx = Math.floor(LANDSCAPE_H_MM * PX_PER_MM) - 6;
+  const contPageMaxHPx = Math.floor(LANDSCAPE_CONT_H_MM * PX_PER_MM) - 6;
   const headerHtml = buildLedgerHeaderHtml(temple, isCash, bank);
   const theadHtml = buildLedgerTheadHtml(temple.settings.year);
   const summaryHtml = buildLedgerSummaryRowsHtml(ledger.totalIncome, ledger.totalExpense, ledger.balance);
@@ -659,7 +666,8 @@ async function renderLedgerPagesToPdf(
 
     for (let i = 0; i < rows.length; i += 1) {
       const rowH = dataRowHeights[i];
-      if (current.length > 0 && usedH + rowH > contentMaxHPx) {
+      const activeMaxH = pages.length === 0 ? firstPageMaxHPx : contPageMaxHPx;
+      if (current.length > 0 && usedH + rowH > activeMaxH) {
         pages.push(current);
         current = [rows[i]];
         usedH = theadH + rowH;
@@ -673,7 +681,8 @@ async function renderLedgerPagesToPdf(
     }
 
     const footerBundleH = summaryH + footerH + 8;
-    if (pages.length > 0 && usedH + footerBundleH > contentMaxHPx) {
+    const lastPageMaxH = pages.length <= 1 ? firstPageMaxHPx : contPageMaxHPx;
+    if (pages.length > 0 && usedH + footerBundleH > lastPageMaxH) {
       const lastPage = pages[pages.length - 1];
       if (lastPage.length > 1) {
         const movedRow = lastPage.pop()!;
@@ -709,7 +718,8 @@ async function renderLedgerPagesToPdf(
       const pageH = Math.ceil(pageEl.scrollHeight) + 8;
       iframe.style.height = `${pageH}px`;
       const canvas = await captureElementToCanvas(pageEl, pageWPx, embeddedFontCss);
-      addCanvasPageToPdf(pdf, canvas, 'landscape', firstPageFlag);
+      const topMarginMm = isFirstSheetPage ? MARGIN_MM : CONTINUATION_TOP_MARGIN_MM;
+      addCanvasPageToPdf(pdf, canvas, 'landscape', firstPageFlag, topMarginMm);
       firstPageFlag = false;
     }
 
@@ -789,9 +799,12 @@ async function renderReportPagesToPdf(
         <div>${esc(temple.settings.abbotRole)}</div>
       </div>
     </div>
-    <div class="rep-note">
-      <div class="font-bold">หมายเหตุ : 1. รายงานเฉพาะส่วนที่เป็นเงินสดของวัด / เช็คในนามชื่อวัด / บัญชีเงินฝากธนาคารชื่อวัด</div>
-      <div style="padding-left:64px;">2. รายงานทุกบัญชีที่ชื่อบัญชีเป็นชื่อวัด</div>
+    <div class="rep-note" style="display:flex;align-items:flex-start;gap:8px;">
+      <div class="font-bold" style="flex-shrink:0;white-space:nowrap;">หมายเหตุ :</div>
+      <div style="font-weight:400;">
+        <div>1. รายงานเฉพาะส่วนที่เป็นเงินสดของวัด / เช็คในนามชื่อวัด / บัญชีเงินฝากธนาคารชื่อวัด</div>
+        <div>2. รายงานทุกบัญชีที่ชื่อบัญชีเป็นชื่อวัด</div>
+      </div>
     </div>
   `;
 

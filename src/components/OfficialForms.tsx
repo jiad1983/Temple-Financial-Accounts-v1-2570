@@ -778,11 +778,12 @@ export function OfficialReportSheet({ temple, onPrint, onNotify }: ReportSheetPr
               </div>
             </div>
 
-            <div className="mt-9 text-[15px] leading-relaxed print:mt-4 print:text-[12.5pt]">
-              <div className="font-bold">
-                หมายเหตุ : 1. รายงานเฉพาะส่วนที่เป็นเงินสดของวัด / เช็คในนามชื่อวัด / บัญชีเงินฝากธนาคารชื่อวัด
+            <div className="mt-9 flex items-start gap-2 text-[15px] leading-relaxed print:mt-4 print:text-[12.5pt]">
+              <div className="shrink-0 font-bold whitespace-nowrap">หมายเหตุ :</div>
+              <div className="font-normal">
+                <div>1. รายงานเฉพาะส่วนที่เป็นเงินสดของวัด / เช็คในนามชื่อวัด / บัญชีเงินฝากธนาคารชื่อวัด</div>
+                <div>2. รายงานทุกบัญชีที่ชื่อบัญชีเป็นชื่อวัด</div>
               </div>
-              <div className="pl-16">2. รายงานทุกบัญชีที่ชื่อบัญชีเป็นชื่อวัด</div>
             </div>
           </div>
         </div>

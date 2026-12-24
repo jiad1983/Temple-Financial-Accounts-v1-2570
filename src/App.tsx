@@ -40,6 +40,7 @@ import { EntriesView } from './components/EntriesView';
 import { BankModal, ConfirmModal, DeveloperModal, TempleModal } from './components/Modals';
 import { OfficialLedgerSheet, OfficialReportSheet } from './components/OfficialForms';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import { SettingsView } from './components/SettingsView';
 import { TransactionModal, type TxSubmitPayload } from './components/TransactionModal';
 import {
@@ -70,6 +71,16 @@ import {
   WorkspaceTooLargeError,
   type RegistrationFormInput,
 } from './lib/firebase';
+import {
+  clearCachedAuthProfile,
+  clearOfflineWorkspace,
+  loadCachedAuthProfile,
+  loadCachedDeveloperInfo,
+  loadOfflineWorkspace,
+  saveCachedAuthProfile,
+  saveCachedDeveloperInfo,
+  saveOfflineWorkspace,
+} from './utils/offlineQueue';
 import {
   haveSyncedDataChanges,
   mergeStoresThreeWay,
@@ -195,12 +206,17 @@ export default function App() {
   const [regError, setRegError] = useState('');
   const [allRegistrations, setAllRegistrations] = useState<TempleRegistration[]>([]);
   const [regsLoading, setRegsLoading] = useState(false);
+  const isOnline = useOnlineStatus();
   const [cloudReady, setCloudReady] = useState(false);
-  const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
+  const [cloudStatus, setCloudStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'offline'
+  >('idle');
+  const [hasPendingSync, setHasPendingSync] = useState(false);
   const cloudExistsRef = useRef(false);
   const skipNextCloudSaveRef = useRef(false);
   const cloudSaveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef(false);
+  const isFlushingCloudRef = useRef(false);
   const storeRef = useRef<AccountingStore>(store);
   const lastRemoteUpdatedAtMsRef = useRef<number | null>(null);
   const lastSyncedStoreRef = useRef<AccountingStore | null>(null);
@@ -210,7 +226,12 @@ export default function App() {
   const showToastRef = useRef<(msg: string, duration?: number) => void>(() => {});
   const sizeWarnedRef = useRef(false);
   const loadedCloudUidRef = useRef<string | null>(null);
-  const [globalDeveloper, setGlobalDeveloper] = useState<DeveloperInfo | null>(null);
+  const offlineHydratedUidRef = useRef<string | null>(null);
+  const offlineDirtyAtHydrationRef = useRef(false);
+  const [globalDeveloper, setGlobalDeveloper] = useState<DeveloperInfo | null>(() => {
+    const cached = loadCachedDeveloperInfo();
+    return cached ? { ...DEFAULT_DEVELOPER_INFO, ...cached } : null;
+  });
   const globalDevLoadedRef = useRef(false);
   const globalDevExistsRef = useRef(false);
   const globalDevSeededRef = useRef(false);
@@ -284,7 +305,9 @@ export default function App() {
       globalDevLoadedRef.current = true;
       if (remoteDev) {
         globalDevExistsRef.current = true;
-        setGlobalDeveloper({ ...DEFAULT_DEVELOPER_INFO, ...remoteDev });
+        const mergedDev = { ...DEFAULT_DEVELOPER_INFO, ...remoteDev };
+        setGlobalDeveloper(mergedDev);
+        saveCachedDeveloperInfo(mergedDev);
       }
     })();
     return () => {
@@ -312,7 +335,7 @@ export default function App() {
       });
   }, [isAdmin, user, cloudReady, store.developer]);
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state (with offline cached profile fallback so approved users can reopen offline)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -323,18 +346,57 @@ export default function App() {
       setEditingReg(false);
       setRegError('');
       loadedCloudUidRef.current = null;
+      offlineHydratedUidRef.current = null;
+      offlineDirtyAtHydrationRef.current = false;
       cloudExistsRef.current = false;
       lastRemoteUpdatedAtMsRef.current = null;
       lastSyncedStoreRef.current = null;
       pendingSaveRef.current = false;
+      isFlushingCloudRef.current = false;
       isSeedingCloudRef.current = false;
+      setHasPendingSync(false);
       setCloudReady(false);
-      setCloudStatus('idle');
+      setCloudStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle');
       if (nextUser) {
-        setEmailVerified(Boolean(nextUser.emailVerified));
-        const adminFlag = await checkIsAdmin(nextUser);
+        const verified = Boolean(nextUser.emailVerified);
+        setEmailVerified(verified);
+        const cachedProfile = loadCachedAuthProfile(nextUser.uid);
+        let adminFlag = false;
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          adminFlag = Boolean(verified && cachedProfile?.isAdmin);
+        } else {
+          adminFlag = await checkIsAdmin(nextUser);
+          if (!adminFlag && typeof navigator !== 'undefined' && !navigator.onLine) {
+            adminFlag = Boolean(verified && cachedProfile?.isAdmin);
+          }
+        }
         setIsAdmin(adminFlag);
-        setMyRegistration(adminFlag ? null : undefined);
+        if (adminFlag) {
+          saveCachedAuthProfile({
+            uid: nextUser.uid,
+            email: nextUser.email || '',
+            isAdmin: true,
+            approved: true,
+            savedAt: Date.now(),
+          });
+          setMyRegistration(null);
+        } else if (cachedProfile?.approved && typeof navigator !== 'undefined' && !navigator.onLine) {
+          setMyRegistration({
+            ownerId: nextUser.uid,
+            email: nextUser.email || cachedProfile.email || '',
+            displayName: nextUser.displayName || '',
+            templeName: cachedProfile.templeName || '',
+            templeAddress: cachedProfile.templeAddress || '',
+            contactName: '',
+            contactPhone: '',
+            note: '',
+            status: 'approved',
+            reviewNote: '',
+            reviewedBy: '',
+          });
+        } else {
+          setMyRegistration(undefined);
+        }
       } else {
         setEmailVerified(false);
         setIsAdmin(false);
@@ -351,13 +413,50 @@ export default function App() {
   // Subscribe to own registration record for eligible non-admin signed-in users
   useEffect(() => {
     if (!authReady || !user || isAdmin || !isEligibleIdentity) return;
-    setMyRegistration(undefined);
+    const cachedProfile = loadCachedAuthProfile(user.uid);
+    const makeOfflineApprovedReg = (): TempleRegistration => ({
+      ownerId: user.uid,
+      email: user.email || cachedProfile?.email || '',
+      displayName: user.displayName || '',
+      templeName: cachedProfile?.templeName || '',
+      templeAddress: cachedProfile?.templeAddress || '',
+      contactName: '',
+      contactPhone: '',
+      note: '',
+      status: 'approved',
+      reviewNote: '',
+      reviewedBy: '',
+    });
+
+    if (cachedProfile?.approved && typeof navigator !== 'undefined' && !navigator.onLine) {
+      setMyRegistration(makeOfflineApprovedReg());
+    } else {
+      setMyRegistration(undefined);
+    }
+
     const unsub = subscribeOwnRegistration(
       user.uid,
       (reg) => {
         setMyRegistration(reg);
+        if (reg && reg.status === 'approved') {
+          saveCachedAuthProfile({
+            uid: user.uid,
+            email: user.email || reg.email || '',
+            isAdmin: false,
+            approved: true,
+            templeName: reg.templeName,
+            templeAddress: reg.templeAddress,
+            savedAt: Date.now(),
+          });
+        } else if (typeof navigator === 'undefined' || navigator.onLine) {
+          clearCachedAuthProfile(user.uid);
+        }
       },
       (err) => {
+        if (cachedProfile?.approved && typeof navigator !== 'undefined' && !navigator.onLine) {
+          setMyRegistration(makeOfflineApprovedReg());
+          return;
+        }
         setRegError(isQuotaError(err) ? 'โควตาการใช้งานวันนี้เต็มชั่วคราว กรุณาลองใหม่พรุ่งนี้' : 'ไม่สามารถตรวจสอบสถานะคำขอได้');
         setMyRegistration(null);
       }
@@ -387,7 +486,147 @@ export default function App() {
 
   const isApprovedAccount = !!(user && (isAdmin || myRegistration?.status === 'approved'));
 
-  // Subscribe to cloud workspace in real time for approved accounts & admin
+  const showToast = useCallback((msg: string, duration = 3000) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast('');
+      toastTimerRef.current = null;
+    }, duration);
+  }, []);
+
+  useEffect(() => {
+    showToastRef.current = showToast;
+  }, [showToast]);
+
+  // Shared transaction-backed cloud flush with 3-way conflict-free merge & durable offline queue
+  const flushCloudWorkspace = useCallback(
+    async (opts?: { announceSynced?: boolean }): Promise<'saved' | 'offline' | 'busy' | 'error' | 'conflict'> => {
+      if (!user || !isApprovedAccount || !cloudReady) return 'offline';
+      const offlineOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      const localSnapshot = storeRef.current;
+      const baseSnapshot = lastSyncedStoreRef.current;
+
+      if (!offlineOnline) {
+        pendingSaveRef.current = true;
+        setHasPendingSync(true);
+        saveOfflineWorkspace({
+          uid: user.uid,
+          store: localSnapshot,
+          baseStore: baseSnapshot,
+          updatedAtMs: lastRemoteUpdatedAtMsRef.current,
+          dirty: true,
+          savedAt: Date.now(),
+        });
+        setCloudStatus('offline');
+        return 'offline';
+      }
+
+      if (isFlushingCloudRef.current) return 'busy';
+      isFlushingCloudRef.current = true;
+      setCloudStatus('saving');
+
+      try {
+        const result = await saveCloudWorkspace(
+          user.uid,
+          localSnapshot,
+          !cloudExistsRef.current,
+          lastRemoteUpdatedAtMsRef.current,
+          baseSnapshot
+        );
+        cloudExistsRef.current = true;
+        lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
+        lastSyncedStoreRef.current = result.mergedStore;
+
+        const hasNewerLocalEdits = haveSyncedDataChanges(localSnapshot, storeRef.current);
+        let storeToCache = result.mergedStore;
+        if (result.wasMerged) {
+          const nextMergedView = hasNewerLocalEdits
+            ? preserveLocalView(
+                mergeStoresThreeWay(localSnapshot, storeRef.current, result.mergedStore),
+                storeRef.current
+              )
+            : preserveLocalView(result.mergedStore, storeRef.current);
+          storeToCache = nextMergedView;
+          if (!hasNewerLocalEdits) {
+            skipNextCloudSaveRef.current = true;
+          }
+          setStore(nextMergedView);
+          const now = Date.now();
+          if (now - syncNoticeAtRef.current > 4000) {
+            syncNoticeAtRef.current = now;
+            showToast('รวมรายการจากอีกเครื่องอัตโนมัติแล้ว', 2800);
+          }
+        } else if (hasNewerLocalEdits) {
+          storeToCache = storeRef.current;
+        } else {
+          storeToCache = preserveLocalView(result.mergedStore, storeRef.current);
+        }
+
+        pendingSaveRef.current = hasNewerLocalEdits;
+        setHasPendingSync(hasNewerLocalEdits);
+        saveOfflineWorkspace({
+          uid: user.uid,
+          store: storeToCache,
+          baseStore: result.mergedStore,
+          updatedAtMs: result.updatedAtMs,
+          dirty: hasNewerLocalEdits,
+          savedAt: Date.now(),
+        });
+        setCloudStatus(hasNewerLocalEdits ? 'saving' : 'saved');
+        if (!hasNewerLocalEdits && opts?.announceSynced) {
+          showToast('ซิงก์ข้อมูลที่บันทึกตอนออฟไลน์ขึ้นคลาวด์เรียบร้อยแล้ว', 3200);
+        }
+        if (result.sizeBytes >= WORKSPACE_WARN_BYTES && !sizeWarnedRef.current) {
+          sizeWarnedRef.current = true;
+          showToast(
+            `พื้นที่ข้อมูลคลาวด์ใกล้เต็ม (${Math.round(result.sizeBytes / 1024)} KB) แนะนำสำรองไฟล์ .json และลบ Snapshot เก่าครับ`,
+            6000
+          );
+        }
+        return 'saved';
+      } catch (err) {
+        pendingSaveRef.current = true;
+        setHasPendingSync(true);
+        saveOfflineWorkspace({
+          uid: user.uid,
+          store: storeRef.current,
+          baseStore: lastSyncedStoreRef.current,
+          updatedAtMs: lastRemoteUpdatedAtMsRef.current,
+          dirty: true,
+          savedAt: Date.now(),
+        });
+        if (err instanceof CloudConflictError) {
+          setCloudStatus('conflict');
+          return 'conflict';
+        }
+        if (err instanceof WorkspaceTooLargeError) {
+          setCloudStatus('error');
+          showToast(err.message, 7000);
+          return 'error';
+        }
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setCloudStatus('offline');
+          return 'offline';
+        }
+        setCloudStatus('error');
+        return 'error';
+      } finally {
+        isFlushingCloudRef.current = false;
+      }
+    },
+    [user, isApprovedAccount, cloudReady, showToast]
+  );
+
+  const flushCloudWorkspaceRef = useRef(flushCloudWorkspace);
+  useEffect(() => {
+    flushCloudWorkspaceRef.current = flushCloudWorkspace;
+  }, [flushCloudWorkspace]);
+
+  // Immediately hydrate local offline snapshot for approved accounts & admin, then subscribe live
   useEffect(() => {
     if (!authReady || !user || !isApprovedAccount) return;
 
@@ -400,6 +639,37 @@ export default function App() {
       }
     };
 
+    // Hydrate from per-UID durable offline queue immediately so closing/reopening offline never loses data
+    if (offlineHydratedUidRef.current !== user.uid) {
+      offlineHydratedUidRef.current = user.uid;
+      const offline = loadOfflineWorkspace(user.uid);
+      if (offline) {
+        const normalizedOffline: AccountingStore = {
+          activeTempleId: offline.store.activeTempleId,
+          temples: offline.store.temples.map((t) => normalizeTemplePeriods(t)),
+          developer: { ...DEFAULT_DEVELOPER_INFO, ...(offline.store.developer || {}) },
+        };
+        const normalizedBase: AccountingStore | null = offline.baseStore
+          ? {
+              activeTempleId: offline.baseStore.activeTempleId,
+              temples: offline.baseStore.temples.map((t) => normalizeTemplePeriods(t)),
+              developer: { ...DEFAULT_DEVELOPER_INFO, ...(offline.baseStore.developer || {}) },
+            }
+          : null;
+        lastSyncedStoreRef.current = normalizedBase;
+        lastRemoteUpdatedAtMsRef.current = offline.updatedAtMs;
+        offlineDirtyAtHydrationRef.current = offline.dirty;
+        pendingSaveRef.current = offline.dirty;
+        setHasPendingSync(offline.dirty);
+        skipNextCloudSaveRef.current = !offline.dirty;
+        storeRef.current = normalizedOffline;
+        setStore(normalizedOffline);
+        setCloudReady(true);
+        const onlineNow = typeof navigator === 'undefined' || navigator.onLine;
+        setCloudStatus(offline.dirty ? (onlineNow ? 'saving' : 'offline') : onlineNow ? 'idle' : 'offline');
+      }
+    }
+
     const unsub = subscribeCloudWorkspace(
       user.uid,
       (remote, meta) => {
@@ -408,11 +678,19 @@ export default function App() {
         if (meta.hasPendingWrites) return;
 
         if (!remote) {
+          // Never seed an empty cloud workspace from an offline/cached miss
+          if (meta.fromCache) return;
           if (cloudExistsRef.current || isSeedingCloudRef.current) return;
           isSeedingCloudRef.current = true;
           const reg = myRegistrationRef.current;
-          const seedStore: AccountingStore =
-            !isAdmin && reg
+          const offlineExisting = loadOfflineWorkspace(user.uid);
+          const seedStore: AccountingStore = offlineExisting?.dirty
+            ? {
+                activeTempleId: offlineExisting.store.activeTempleId,
+                temples: offlineExisting.store.temples.map((t) => normalizeTemplePeriods(t)),
+                developer: { ...DEFAULT_DEVELOPER_INFO, ...(offlineExisting.store.developer || {}) },
+              }
+            : !isAdmin && reg
               ? {
                   activeTempleId: 'temple-1',
                   temples: [
@@ -427,6 +705,7 @@ export default function App() {
               : loadStore();
           loadedCloudUidRef.current = user.uid;
           lastSyncedStoreRef.current = seedStore;
+          offlineDirtyAtHydrationRef.current = false;
           skipNextCloudSaveRef.current = true;
           setStore(seedStore);
           void saveCloudWorkspace(user.uid, seedStore, true, null, null)
@@ -436,13 +715,22 @@ export default function App() {
               lastRemoteUpdatedAtMsRef.current = savedMeta.updatedAtMs;
               lastSyncedStoreRef.current = savedMeta.mergedStore;
               pendingSaveRef.current = false;
+              setHasPendingSync(false);
+              saveOfflineWorkspace({
+                uid: user.uid,
+                store: savedMeta.mergedStore,
+                baseStore: savedMeta.mergedStore,
+                updatedAtMs: savedMeta.updatedAtMs,
+                dirty: false,
+                savedAt: Date.now(),
+              });
               setCloudReady(true);
               setCloudStatus('saved');
             })
             .catch((err) => {
               if (cancelled) return;
               setCloudReady(true);
-              setCloudStatus('error');
+              setCloudStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
               if (isQuotaError(err)) {
                 console.warn('Firestore quota exceeded on workspace seed');
               }
@@ -457,20 +745,89 @@ export default function App() {
         if (isInitialLoad) {
           loadedCloudUidRef.current = user.uid;
           cloudExistsRef.current = true;
-          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
           const normalized = remote.store.temples.map((t) => normalizeTemplePeriods(t));
           const activeId = normalized.some((t) => t.id === remote.store.activeTempleId)
             ? remote.store.activeTempleId
             : normalized[0].id;
-          const nextStore: AccountingStore = {
+          const normalizedRemote: AccountingStore = {
             activeTempleId: activeId,
             temples: normalized,
             developer: { ...DEFAULT_DEVELOPER_INFO, ...(remote.store.developer || {}) },
           };
-          lastSyncedStoreRef.current = nextStore;
+
+          const offlineRecord = loadOfflineWorkspace(user.uid);
+          const hasDirtyOffline =
+            offlineDirtyAtHydrationRef.current ||
+            pendingSaveRef.current ||
+            Boolean(offlineRecord?.dirty);
+
+          if (hasDirtyOffline) {
+            // Preserve unsynced offline edits across app close/reopen by 3-way merging with cloud
+            const localCandidate = storeRef.current;
+            const mergeBase = lastSyncedStoreRef.current || offlineRecord?.baseStore || normalizedRemote;
+            const merged = mergeStoresThreeWay(mergeBase, localCandidate, normalizedRemote);
+            const nextView = preserveLocalView(merged, localCandidate);
+            const stillHasLocalDiff = haveSyncedDataChanges(normalizedRemote, merged);
+            lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+            lastSyncedStoreRef.current = normalizedRemote;
+            offlineDirtyAtHydrationRef.current = false;
+            storeRef.current = nextView;
+            setStore(nextView);
+            setCloudReady(true);
+
+            if (stillHasLocalDiff) {
+              pendingSaveRef.current = true;
+              setHasPendingSync(true);
+              saveOfflineWorkspace({
+                uid: user.uid,
+                store: nextView,
+                baseStore: normalizedRemote,
+                updatedAtMs: remote.updatedAtMs,
+                dirty: true,
+                savedAt: Date.now(),
+              });
+              if (typeof navigator === 'undefined' || navigator.onLine) {
+                setCloudStatus('saving');
+                notifySynced('พบรายการออฟไลน์ กำลังรวมและส่งขึ้นคลาวด์อัตโนมัติ...');
+                window.setTimeout(() => {
+                  if (!cancelled) {
+                    void flushCloudWorkspaceRef.current({ announceSynced: true });
+                  }
+                }, 250);
+              } else {
+                setCloudStatus('offline');
+              }
+            } else {
+              pendingSaveRef.current = false;
+              setHasPendingSync(false);
+              skipNextCloudSaveRef.current = true;
+              saveOfflineWorkspace({
+                uid: user.uid,
+                store: nextView,
+                baseStore: normalizedRemote,
+                updatedAtMs: remote.updatedAtMs,
+                dirty: false,
+                savedAt: Date.now(),
+              });
+              setCloudStatus('saved');
+            }
+            return;
+          }
+
+          lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
+          lastSyncedStoreRef.current = normalizedRemote;
           pendingSaveRef.current = false;
+          setHasPendingSync(false);
           skipNextCloudSaveRef.current = true;
-          setStore(nextStore);
+          saveOfflineWorkspace({
+            uid: user.uid,
+            store: normalizedRemote,
+            baseStore: normalizedRemote,
+            updatedAtMs: remote.updatedAtMs,
+            dirty: false,
+            savedAt: Date.now(),
+          });
+          setStore(normalizedRemote);
           setCloudReady(true);
           setCloudStatus('saved');
           return;
@@ -507,6 +864,14 @@ export default function App() {
           lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
           lastSyncedStoreRef.current = normalizedRemote;
           skipNextCloudSaveRef.current = true;
+          saveOfflineWorkspace({
+            uid: user.uid,
+            store: nextView,
+            baseStore: normalizedRemote,
+            updatedAtMs: remote.updatedAtMs,
+            dirty: false,
+            savedAt: Date.now(),
+          });
           setStore(nextView);
           setCloudStatus('saved');
           notifySynced('ซิงค์ข้อมูลล่าสุดจากอีกเครื่องแล้ว');
@@ -520,6 +885,16 @@ export default function App() {
           const nextView = preserveLocalView(merged, storeRef.current);
           lastRemoteUpdatedAtMsRef.current = remote.updatedAtMs;
           lastSyncedStoreRef.current = normalizedRemote;
+          pendingSaveRef.current = true;
+          setHasPendingSync(true);
+          saveOfflineWorkspace({
+            uid: user.uid,
+            store: nextView,
+            baseStore: normalizedRemote,
+            updatedAtMs: remote.updatedAtMs,
+            dirty: true,
+            savedAt: Date.now(),
+          });
           // Do not skip next cloud save so the merged local edit commits to Firestore
           setStore(nextView);
           notifySynced('รวมรายการจากอีกเครื่องอัตโนมัติแล้ว');
@@ -528,7 +903,7 @@ export default function App() {
       (err) => {
         if (cancelled) return;
         setCloudReady(true);
-        setCloudStatus('error');
+        setCloudStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
         if (isQuotaError(err)) {
           console.warn('Firestore quota exceeded on workspace subscribe');
         }
@@ -541,16 +916,76 @@ export default function App() {
     };
   }, [authReady, user, isApprovedAccount, isAdmin]);
 
-  // Save local offline cache only for approved accounts & admin after cloud state is ready
+  // Persist local offline cache (both legacy cache and per-UID durable offline queue)
   useEffect(() => {
     if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
     saveStore(store);
+    const hasDiff =
+      pendingSaveRef.current || haveSyncedDataChanges(lastSyncedStoreRef.current, store);
+    saveOfflineWorkspace({
+      uid: user.uid,
+      store,
+      baseStore: lastSyncedStoreRef.current,
+      updatedAtMs: lastRemoteUpdatedAtMsRef.current,
+      dirty: hasDiff,
+      savedAt: Date.now(),
+    });
   }, [store, authReady, user, isApprovedAccount, cloudReady]);
 
-  // Warn before closing tab if a cloud save is still pending
+  // Auto-flush queued offline edits when internet returns or tab regains focus
+  useEffect(() => {
+    if (!authReady || !user || !isApprovedAccount || !cloudReady) return;
+    const tryFlushOnReconnect = (announce: boolean) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (pendingSaveRef.current) setCloudStatus('offline');
+        return;
+      }
+      const needsSync =
+        pendingSaveRef.current || haveSyncedDataChanges(lastSyncedStoreRef.current, storeRef.current);
+      if (needsSync) {
+        if (cloudSaveTimerRef.current) {
+          window.clearTimeout(cloudSaveTimerRef.current);
+          cloudSaveTimerRef.current = null;
+        }
+        void flushCloudWorkspace({ announceSynced: announce });
+      }
+    };
+
+    const onOnline = () => {
+      if (pendingSaveRef.current || haveSyncedDataChanges(lastSyncedStoreRef.current, storeRef.current)) {
+        showToast('เชื่อมต่ออินเทอร์เน็ตแล้ว · กำลังซิงก์ข้อมูลขึ้นคลาวด์อัตโนมัติ...', 2600);
+        tryFlushOnReconnect(true);
+      } else {
+        setCloudStatus((prev) => (prev === 'offline' ? 'saved' : prev));
+      }
+    };
+    const onOffline = () => {
+      setCloudStatus('offline');
+    };
+    const onFocus = () => tryFlushOnReconnect(false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        tryFlushOnReconnect(false);
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authReady, user, isApprovedAccount, cloudReady, flushCloudWorkspace, showToast]);
+
+  // Warn before closing tab only if online and a cloud save is actively in progress (offline edits are persisted safely)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (pendingSaveRef.current) {
+      const isOnlineNow = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      if (isOnlineNow && isFlushingCloudRef.current) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -558,22 +993,6 @@ export default function App() {
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
-
-  const showToast = useCallback((msg: string, duration = 3000) => {
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-    setToast(msg);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast('');
-      toastTimerRef.current = null;
-    }, duration);
-  }, []);
-
-  useEffect(() => {
-    showToastRef.current = showToast;
-  }, [showToast]);
 
   // Debounced cloud save with automatic 3-way conflict-free merge (1s)
   useEffect(() => {
@@ -588,70 +1007,27 @@ export default function App() {
     }
     if (cloudSaveTimerRef.current) {
       window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
     }
     pendingSaveRef.current = true;
+    setHasPendingSync(true);
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setCloudStatus('offline');
+      return;
+    }
+
     setCloudStatus('saving');
-    cloudSaveTimerRef.current = window.setTimeout(async () => {
+    cloudSaveTimerRef.current = window.setTimeout(() => {
       cloudSaveTimerRef.current = null;
-      const baseSnapshot = lastSyncedStoreRef.current;
-      const localSnapshot = storeRef.current;
-      try {
-        const result = await saveCloudWorkspace(
-          user.uid,
-          localSnapshot,
-          !cloudExistsRef.current,
-          lastRemoteUpdatedAtMsRef.current,
-          baseSnapshot
-        );
-        cloudExistsRef.current = true;
-        lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
-        lastSyncedStoreRef.current = result.mergedStore;
-
-        const hasNewerLocalEdits = haveSyncedDataChanges(localSnapshot, storeRef.current);
-        if (result.wasMerged) {
-          const nextMergedView = hasNewerLocalEdits
-            ? preserveLocalView(
-                mergeStoresThreeWay(localSnapshot, storeRef.current, result.mergedStore),
-                storeRef.current
-              )
-            : preserveLocalView(result.mergedStore, storeRef.current);
-          if (!hasNewerLocalEdits) {
-            skipNextCloudSaveRef.current = true;
-          }
-          setStore(nextMergedView);
-          const now = Date.now();
-          if (now - syncNoticeAtRef.current > 4000) {
-            syncNoticeAtRef.current = now;
-            showToast('รวมรายการจากอีกเครื่องอัตโนมัติแล้ว', 2800);
-          }
-        }
-
-        pendingSaveRef.current = hasNewerLocalEdits;
-        setCloudStatus(hasNewerLocalEdits ? 'saving' : 'saved');
-        if (result.sizeBytes >= WORKSPACE_WARN_BYTES && !sizeWarnedRef.current) {
-          sizeWarnedRef.current = true;
-          showToast(
-            `พื้นที่ข้อมูลคลาวด์ใกล้เต็ม (${Math.round(result.sizeBytes / 1024)} KB) แนะนำสำรองไฟล์ .json และลบ Snapshot เก่าครับ`,
-            6000
-          );
-        }
-      } catch (err) {
-        if (err instanceof CloudConflictError) {
-          setCloudStatus('conflict');
-        } else if (err instanceof WorkspaceTooLargeError) {
-          setCloudStatus('error');
-          showToast(err.message, 7000);
-        } else {
-          setCloudStatus('error');
-        }
-      }
+      void flushCloudWorkspace();
     }, 1000);
     return () => {
       if (cloudSaveTimerRef.current) {
         window.clearTimeout(cloudSaveTimerRef.current);
       }
     };
-  }, [store, authReady, user, isApprovedAccount, cloudReady, showToast]);
+  }, [store, authReady, user, isApprovedAccount, cloudReady, flushCloudWorkspace]);
 
   const applyThemeMode = useCallback(
     (next: ThemeMode) => {
@@ -1947,13 +2323,21 @@ export default function App() {
   const performSignOut = async () => {
     try {
       const wasAdmin = isAdmin;
+      const signingOutUid = user?.uid || '';
       pendingSaveRef.current = false;
+      setHasPendingSync(false);
       if (cloudSaveTimerRef.current) {
         window.clearTimeout(cloudSaveTimerRef.current);
         cloudSaveTimerRef.current = null;
       }
       await signOutUser();
+      if (signingOutUid) {
+        clearCachedAuthProfile(signingOutUid);
+      }
       if (!wasAdmin) {
+        if (signingOutUid) {
+          clearOfflineWorkspace(signingOutUid);
+        }
         try {
           window.localStorage.removeItem(STORAGE_KEY);
         } catch {
@@ -1975,26 +2359,12 @@ export default function App() {
         window.clearTimeout(cloudSaveTimerRef.current);
         cloudSaveTimerRef.current = null;
       }
-      try {
-        setCloudStatus('saving');
-        const result = await saveCloudWorkspace(
-          user.uid,
-          storeRef.current,
-          !cloudExistsRef.current,
-          lastRemoteUpdatedAtMsRef.current,
-          lastSyncedStoreRef.current
-        );
-        cloudExistsRef.current = true;
-        lastRemoteUpdatedAtMsRef.current = result.updatedAtMs;
-        lastSyncedStoreRef.current = result.mergedStore;
-        pendingSaveRef.current = false;
-        setCloudStatus('saved');
-      } catch (err) {
-        setCloudStatus(err instanceof CloudConflictError ? 'conflict' : 'error');
+      const outcome = await flushCloudWorkspace();
+      if (outcome !== 'saved') {
         setConfirmState({
           title: 'มีข้อมูลที่ยังบันทึกขึ้นคลาวด์ไม่สำเร็จ',
           message:
-            'ข้อมูลล่าสุดยังไม่ได้ส่งขึ้นระบบคลาวด์ (อาจไม่มีอินเทอร์เน็ตหรือมีการแก้ไขชนกันจากอีกเครื่อง) ต้องการออกจากระบบโดยไม่รอซิงก์หรือไม่?',
+            'ข้อมูลที่คุณบันทึกตอนออฟไลน์ยังไม่ได้ส่งขึ้นระบบคลาวด์ หากออกจากระบบตอนนี้รายการที่รอซิงก์อาจหายไป แนะนำให้ต่ออินเทอร์เน็ตแล้วรอซิงก์ให้เสร็จก่อนออกจากระบบครับ',
           confirmLabel: 'ออกจากระบบเลย',
           tone: 'danger',
           onConfirm: () => {
@@ -2392,9 +2762,15 @@ export default function App() {
                       ? ' · กำลังบันทึก'
                       : cloudStatus === 'conflict'
                         ? ' · ข้อมูลชนกัน'
-                        : cloudStatus === 'error'
-                          ? ' · บันทึกคลาวด์ไม่สำเร็จ'
-                          : ' · ซิงก์สดออนไลน์'}
+                        : cloudStatus === 'offline' || !isOnline
+                          ? hasPendingSync
+                            ? ' · ออฟไลน์ (รอซิงก์)'
+                            : ' · โหมดออฟไลน์'
+                          : cloudStatus === 'error'
+                            ? hasPendingSync
+                              ? ' · รอส่งขึ้นคลาวด์'
+                              : ' · บันทึกคลาวด์ไม่สำเร็จ'
+                            : ' · ซิงก์สดออนไลน์'}
                   </span>
                 </div>
               </div>
@@ -3191,7 +3567,10 @@ export default function App() {
       />
 
       <ConfirmModal confirm={confirmState} onClose={() => setConfirmState(null)} />
-      <OfflineIndicator />
+      <OfflineIndicator
+        hasPendingSync={hasPendingSync}
+        onRetrySync={() => void flushCloudWorkspace({ announceSynced: true })}
+      />
 
       <DeveloperModal
         open={developerOpen}

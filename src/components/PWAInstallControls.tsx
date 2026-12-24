@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Download, MonitorSmartphone, WifiOff, X } from 'lucide-react';
+import { CheckCircle2, CloudUpload, Download, MonitorSmartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -97,7 +97,7 @@ export function PWAInstallButton({
                   <li>3. หลังติดตั้งเสร็จ สามารถเปิดใช้งานจากหน้าจอเครื่องได้สะดวกรวดเร็ว</li>
                 </ol>
                 <p className="text-xs text-[#7a5b68] dark:text-[#bfa3ae]">
-                  หมายเหตุ: ข้อมูลบัญชีจะซิงก์ออนไลน์ข้ามเครื่องให้อัตโนมัติเมื่อเข้าสู่ระบบด้วยบัญชีเดียวกัน และแคชไว้ในเครื่องเผื่อเปิดดูตอนสัญญาณเน็ตหลุด
+                  หมายเหตุ: หลังติดตั้งแล้วสามารถคีย์และแก้ไขบัญชีได้แม้ไม่มีอินเทอร์เน็ต ปิดแอปเปิดใหม่ข้อมูลไม่หาย และระบบจะส่งขึ้นคลาวด์พร้อมรวมกับเครื่องอื่นอัตโนมัติเมื่อกลับมามีเน็ต
                 </p>
               </div>
             )}
@@ -134,7 +134,7 @@ export function OfflineSettingsCard() {
               ติดตั้งแอปลงมือถือ / คอมพิวเตอร์
             </h2>
             <p className="text-xs text-[#6f5761] dark:text-[#cbb3bd]">
-              สร้างไอคอนแอปบนหน้าจอเพื่อเปิดใช้งานได้สะดวก ข้อมูลซิงก์ออนไลน์ข้ามเครื่องให้อัตโนมัติ
+              ใช้งานได้เต็มรูปแบบทั้งออนไลน์และออฟไลน์ คีย์ตอนไม่มีเน็ตได้ และซิงก์รวมกับเครื่องอื่นอัตโนมัติเมื่อมีเน็ต
             </p>
           </div>
         </div>
@@ -164,7 +164,7 @@ export function OfflineSettingsCard() {
             <p>พร้อมติดตั้งลงเครื่องนี้แล้ว กดปุ่มด้านขวาเพื่อสร้างไอคอนบนหน้าจอและเปิดใช้งานได้รวดเร็ว</p>
           ) : (
             <p>
-              ระบบซิงก์ข้อมูลออนไลน์อัตโนมัติและแคชไว้เผื่อเปิดดูตอนเน็ตหลุด · หากต้องการสร้างไอคอนแอปบนหน้าจอ กดปุ่มดูวิธีติดตั้ง
+              ใช้งานออฟไลน์เต็มรูปแบบได้ (บันทึกไว้ในเครื่องและรวมขึ้นคลาวด์อัตโนมัติเมื่อมีเน็ต) · หากต้องการสร้างไอคอนแอปบนหน้าจอ กดปุ่มดูวิธีติดตั้ง
             </p>
           )}
         </div>
@@ -178,18 +178,50 @@ export function OfflineSettingsCard() {
   );
 }
 
-export function OfflineIndicator() {
+interface OfflineIndicatorProps {
+  hasPendingSync?: boolean;
+  onRetrySync?: () => void;
+}
+
+export function OfflineIndicator({ hasPendingSync = false, onRetrySync }: OfflineIndicatorProps) {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
+
+  if (isOnline && !hasPendingSync) return null;
+
+  if (!isOnline) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="no-print fixed bottom-20 left-1/2 z-50 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 shadow-lg lg:bottom-5 dark:border-amber-700/70 dark:bg-amber-950 dark:text-amber-100"
+      >
+        <WifiOff className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">
+          {hasPendingSync
+            ? 'ออฟไลน์ · บันทึกไว้ในเครื่องแล้ว จะส่งขึ้นคลาวด์อัตโนมัติเมื่อมีเน็ต'
+            : 'กำลังใช้งานแบบออฟไลน์ · คีย์และแก้ไขข้อมูลได้ปกติ'}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="no-print fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 shadow-lg lg:bottom-5 dark:border-amber-700/70 dark:bg-amber-950 dark:text-amber-100"
+      className="no-print fixed bottom-20 left-1/2 z-50 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#e3c2ce] bg-[#fcf3f6] px-3.5 py-2 text-xs font-semibold text-[#7d2e4c] shadow-lg lg:bottom-5 dark:border-[#5b3847] dark:bg-[#2a1c22] dark:text-[#f6b8cd]"
     >
-      <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span>กำลังใช้งานแบบออฟไลน์ · ข้อมูลบันทึกในเครื่องนี้</span>
+      <CloudUpload className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">มีรายการบันทึกตอนออฟไลน์รอส่งขึ้นคลาวด์</span>
+      {onRetrySync && (
+        <button
+          type="button"
+          onClick={onRetrySync}
+          className="shrink-0 rounded-lg bg-[#8e3b5b] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7d2e4c] dark:bg-[#b4587a]"
+        >
+          ซิงก์เลย
+        </button>
+      )}
     </div>
   );
 }
