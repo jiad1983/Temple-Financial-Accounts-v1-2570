@@ -2751,9 +2751,17 @@ export default function App() {
           {user ? (
             <div className="flex items-center justify-between gap-2 rounded-xl bg-[#f7f2f4] px-2.5 py-2 text-[11px] dark:bg-[#241b20]">
               <div className="min-w-0">
-                <div className="truncate font-semibold text-[#2f1c24] dark:text-white">
-                  {formatAccountIdentifier(user.email)}
+                <div
+                  className="truncate font-semibold text-[#2f1c24] dark:text-white"
+                  title={formatAccountIdentifier(user.email)}
+                >
+                  {(temple.settings.templeName || myRegistration?.templeName || formatAccountIdentifier(user.email)).trim()}
                 </div>
+                {(temple.settings.templeName || myRegistration?.templeName)?.trim() && (
+                  <div className="truncate text-[10px] text-[#8a6a77] dark:text-[#bda2ad]">
+                    {formatAccountIdentifier(user.email)}
+                  </div>
+                )}
                 <div className="flex items-center gap-1 text-[#7a5b68] dark:text-[#b496a2]">
                   <Cloud className="h-3 w-3 shrink-0" />
                   <span>
@@ -3502,7 +3510,13 @@ export default function App() {
                   >
                     <LogOut className="h-4 w-4" />
                     <span className="truncate">
-                      ออกจากระบบ ({formatAccountIdentifier(user.email)})
+                      ออกจากระบบ (
+                      {(
+                        temple.settings.templeName ||
+                        myRegistration?.templeName ||
+                        formatAccountIdentifier(user.email)
+                      ).trim()}
+                      )
                     </span>
                   </button>
                 ) : (
