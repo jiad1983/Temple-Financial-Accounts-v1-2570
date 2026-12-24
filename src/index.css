@@ -412,7 +412,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
-    page: ledger_landscape !important;
+    page: ledger_landscape;
   }
 
   .sheet-portrait,
@@ -425,7 +425,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
-    page: report_portrait !important;
+    page: report_portrait;
   }
 
   .sheet-badge {
@@ -576,7 +576,7 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   }
 
   .print-bank-all-sheet {
-    page: ledger_landscape !important;
+    page: ledger_landscape;
     margin: 0 !important;
     padding: 0 !important;
     height: auto !important;

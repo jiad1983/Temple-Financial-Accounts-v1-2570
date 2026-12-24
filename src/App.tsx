@@ -2148,7 +2148,12 @@ export default function App() {
       return;
     }
     setPrintingAllBanks(true);
+    let fallbackTimer = 0;
     const cleanup = () => {
+      if (fallbackTimer) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = 0;
+      }
       setPrintingAllBanks(false);
       window.removeEventListener('afterprint', cleanup);
     };
@@ -2165,8 +2170,8 @@ export default function App() {
           6000
         );
       }
-      window.setTimeout(cleanup, 1200);
-    }, 80);
+      fallbackTimer = window.setTimeout(cleanup, 15000);
+    }, 120);
   }, [temple.banks.length, isEmbeddedFrame, showToast]);
 
   // Keyboard shortcuts for desktop speed
