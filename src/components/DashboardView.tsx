@@ -4,7 +4,6 @@ import {
   Building2,
   ChevronRight,
   FileText,
-  Landmark,
   Lock,
   Plus,
   Repeat,
@@ -128,7 +127,7 @@ export function DashboardView({
             onClick={() => onOpenTx('deposit_to_bank')}
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-white/12 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/22 disabled:opacity-50 sm:text-sm"
           >
-            <Landmark className="h-4 w-4 shrink-0" />
+            <Repeat className="h-4 w-4 shrink-0" />
             ฝากธนาคาร
           </button>
           <button
