@@ -18,13 +18,16 @@ import {
 export type PdfExportMode = 'cash' | 'bank_single' | 'bank_all' | 'report';
 
 const PX_PER_MM = 96 / 25.4;
-const MARGIN_MM = 10;
-const CONTINUATION_TOP_MARGIN_MM = 20;
-const LANDSCAPE_W_MM = 297 - MARGIN_MM * 2; // 277mm
-const LANDSCAPE_H_MM = 210 - MARGIN_MM * 2; // 190mm
-const LANDSCAPE_CONT_H_MM = 210 - CONTINUATION_TOP_MARGIN_MM - MARGIN_MM; // 180mm
-const PORTRAIT_W_MM = 210 - MARGIN_MM * 2; // 190mm
-const PORTRAIT_H_MM = 297 - MARGIN_MM * 2; // 277mm
+const REPORT_MARGIN_MM = 10;
+const LEDGER_MARGIN_MM = 8; // 0.8 cm for Form 1 & 2 (page 1 all sides, page 2+ left/right/bottom)
+const LEDGER_CONT_TOP_MARGIN_MM = 15; // 1.5 cm top margin for Form 1 & 2 page 2+
+const MAX_SINGLE_PAGE_ROWS = 21;
+const FIRST_PAGE_SPLIT_ROWS = 20;
+const LANDSCAPE_W_MM = 297 - LEDGER_MARGIN_MM * 2; // 281mm
+const LANDSCAPE_H_MM = 210 - LEDGER_MARGIN_MM * 2; // 194mm
+const LANDSCAPE_CONT_H_MM = 210 - LEDGER_CONT_TOP_MARGIN_MM - LEDGER_MARGIN_MM; // 187mm
+const PORTRAIT_W_MM = 210 - REPORT_MARGIN_MM * 2; // 190mm
+const PORTRAIT_H_MM = 297 - REPORT_MARGIN_MM * 2; // 277mm
 
 function esc(val: unknown): string {
   return String(val ?? '')
@@ -82,16 +85,18 @@ function buildPdfPrintStyles(): string {
     }
     .sheet-header-block {
       text-align: center;
-      margin-bottom: 5px;
-      line-height: 1.3;
+      margin-bottom: 2px;
+      padding-top: 2px;
+      padding-bottom: 1px;
+      line-height: 1.08;
     }
     .sheet-header-block h2,
     .sheet-header-line {
       margin: 0;
-      padding: 1px 0;
+      padding: 0;
       font-size: 16pt;
       font-weight: 700;
-      line-height: 1.3;
+      line-height: 1.08;
       overflow: visible;
     }
     .sheet-header-line.is-regular {
@@ -99,6 +104,7 @@ function buildPdfPrintStyles(): string {
     }
     .pdf-landscape .sheet-header-line {
       white-space: nowrap;
+      margin-top: -1px;
       overflow: visible;
       text-overflow: clip;
     }
@@ -215,6 +221,26 @@ function buildPdfPrintStyles(): string {
       font-size: 12pt;
       line-height: 1.12;
       color: #000000;
+    }
+
+    .pdf-landscape.compact-fit-21 table.official-table thead th {
+      padding: 1px 2px;
+      line-height: 1.03;
+    }
+    .pdf-landscape.compact-fit-21 table.official-table th,
+    .pdf-landscape.compact-fit-21 table.official-table td {
+      padding: 0.5px 2px;
+      line-height: 1.03;
+    }
+    .pdf-landscape.compact-fit-21 .sig-grid {
+      margin-top: 4px;
+      line-height: 1.08;
+    }
+    .pdf-landscape.compact-fit-21 .sig-space {
+      height: 36px;
+    }
+    .pdf-landscape.compact-fit-21 .sheet-note {
+      margin-top: 3px;
     }
 
     .rep-row {
@@ -581,16 +607,19 @@ function addCanvasPageToPdf(
   canvas: HTMLCanvasElement,
   orientation: 'landscape' | 'portrait',
   isFirstPage: boolean,
-  topMarginMm = MARGIN_MM
+  topMarginMm?: number
 ): void {
   if (!isFirstPage) {
     pdf.addPage('a4', orientation);
   }
+  const sideMarginMm = orientation === 'landscape' ? LEDGER_MARGIN_MM : REPORT_MARGIN_MM;
+  const bottomMarginMm = orientation === 'landscape' ? LEDGER_MARGIN_MM : REPORT_MARGIN_MM;
+  const effectiveTopMm = topMarginMm ?? sideMarginMm;
   const maxW = orientation === 'landscape' ? LANDSCAPE_W_MM : PORTRAIT_W_MM;
   const maxH =
     orientation === 'landscape'
-      ? 210 - topMarginMm - MARGIN_MM
-      : 297 - topMarginMm - MARGIN_MM;
+      ? 210 - effectiveTopMm - bottomMarginMm
+      : 297 - effectiveTopMm - bottomMarginMm;
 
   let drawW = maxW;
   let drawH = (canvas.height * drawW) / canvas.width;
@@ -599,8 +628,8 @@ function addCanvasPageToPdf(
     drawW = (canvas.width * drawH) / canvas.height;
   }
 
-  const x = MARGIN_MM + (maxW - drawW) / 2;
-  const y = topMarginMm;
+  const x = sideMarginMm + (maxW - drawW) / 2;
+  const y = effectiveTopMm;
   const imgData = canvas.toDataURL('image/png');
   pdf.addImage(imgData, 'PNG', x, y, drawW, drawH, undefined, 'FAST');
 }
@@ -621,9 +650,11 @@ async function renderLedgerPagesToPdf(
   const printFontSizePt = getLedgerPrintFontSizePt(rows);
   const sigFontSizePt = printFontSizePt === 14 ? 16 : 14;
 
+  const isCompactSingleFit = rows.length >= 18 && rows.length <= MAX_SINGLE_PAGE_ROWS;
+  const compactClass = isCompactSingleFit ? ' compact-fit-21' : '';
   const pageWPx = Math.round(LANDSCAPE_W_MM * PX_PER_MM);
-  const firstPageMaxHPx = Math.floor(LANDSCAPE_H_MM * PX_PER_MM) - 6;
-  const contPageMaxHPx = Math.floor(LANDSCAPE_CONT_H_MM * PX_PER_MM) - 6;
+  const firstPageMaxHPx = Math.floor(LANDSCAPE_H_MM * PX_PER_MM) - 4;
+  const contPageMaxHPx = Math.floor(LANDSCAPE_CONT_H_MM * PX_PER_MM) - 4;
   const headerHtml = buildLedgerHeaderHtml(temple, isCash, bank);
   const theadHtml = buildLedgerTheadHtml(temple.settings.year);
   const summaryHtml = buildLedgerSummaryRowsHtml(ledger.totalIncome, ledger.totalExpense, ledger.balance);
@@ -634,61 +665,68 @@ async function renderLedgerPagesToPdf(
     const doc = iframe.contentDocument!;
     const body = doc.body;
 
-    body.innerHTML = `
-      <div class="pdf-page pdf-landscape" id="measure-wrap">
-        <div id="m-header">${headerHtml}</div>
-        <table class="official-table print-font-${printFontSizePt}" id="m-table">
-          ${buildLedgerColgroupHtml()}
-          ${theadHtml}
-          <tbody id="m-tbody">
-            ${rows.map((r) => buildLedgerRowHtml(r, monthAbbr)).join('')}
-            ${summaryHtml}
-          </tbody>
-        </table>
-        <div id="m-footer">${footerHtml}</div>
-      </div>
-    `;
-
-    await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
-
-    const headerH = doc.getElementById('m-header')!.getBoundingClientRect().height;
-    const theadH = doc.querySelector('#m-table thead')!.getBoundingClientRect().height;
-    const allTrs = Array.from(doc.querySelectorAll('#m-tbody > tr'));
-    const dataRowHeights = rows.map((_, i) => allTrs[i].getBoundingClientRect().height);
-    const summaryH = allTrs
-      .slice(rows.length)
-      .reduce((sum, tr) => sum + tr.getBoundingClientRect().height, 0);
-    const footerH = doc.getElementById('m-footer')!.getBoundingClientRect().height;
-
     const pages: LedgerRow[][] = [];
-    let current: LedgerRow[] = [];
-    let usedH = headerH + theadH;
+    if (rows.length <= MAX_SINGLE_PAGE_ROWS) {
+      // Explicit rule: up to 21 rows (including 21) always print everything together on 1 single page
+      pages.push([...rows]);
+    } else {
+      body.innerHTML = `
+        <div class="pdf-page pdf-landscape${compactClass}" id="measure-wrap">
+          <div id="m-header">${headerHtml}</div>
+          <table class="official-table print-font-${printFontSizePt}" id="m-table">
+            ${buildLedgerColgroupHtml()}
+            ${theadHtml}
+            <tbody id="m-tbody">
+              ${rows.map((r) => buildLedgerRowHtml(r, monthAbbr)).join('')}
+              ${summaryHtml}
+            </tbody>
+          </table>
+          <div id="m-footer">${footerHtml}</div>
+        </div>
+      `;
 
-    for (let i = 0; i < rows.length; i += 1) {
-      const rowH = dataRowHeights[i];
-      const activeMaxH = pages.length === 0 ? firstPageMaxHPx : contPageMaxHPx;
-      if (current.length > 0 && usedH + rowH > activeMaxH) {
-        pages.push(current);
-        current = [rows[i]];
-        usedH = theadH + rowH;
-      } else {
-        current.push(rows[i]);
-        usedH += rowH;
+      await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
+
+      const headerH = doc.getElementById('m-header')!.getBoundingClientRect().height;
+      const theadH = doc.querySelector('#m-table thead')!.getBoundingClientRect().height;
+      const allTrs = Array.from(doc.querySelectorAll('#m-tbody > tr'));
+      const dataRowHeights = rows.map((_, i) => allTrs[i].getBoundingClientRect().height);
+      const summaryH = allTrs
+        .slice(rows.length)
+        .reduce((sum, tr) => sum + tr.getBoundingClientRect().height, 0);
+      const footerH = doc.getElementById('m-footer')!.getBoundingClientRect().height;
+
+      let current: LedgerRow[] = [];
+      let usedH = headerH + theadH;
+
+      for (let i = 0; i < rows.length; i += 1) {
+        const rowH = dataRowHeights[i];
+        const isFirstPage = pages.length === 0;
+        const activeMaxH = isFirstPage ? firstPageMaxHPx : contPageMaxHPx;
+        const hitFirstPageRowCap = isFirstPage && current.length >= FIRST_PAGE_SPLIT_ROWS;
+        if (current.length > 0 && (hitFirstPageRowCap || usedH + rowH > activeMaxH)) {
+          pages.push(current);
+          current = [rows[i]];
+          usedH = theadH + rowH;
+        } else {
+          current.push(rows[i]);
+          usedH += rowH;
+        }
       }
-    }
-    if (current.length > 0) {
-      pages.push(current);
-    }
+      if (current.length > 0) {
+        pages.push(current);
+      }
 
-    const footerBundleH = summaryH + footerH + 8;
-    const lastPageMaxH = pages.length <= 1 ? firstPageMaxHPx : contPageMaxHPx;
-    if (pages.length > 0 && usedH + footerBundleH > lastPageMaxH) {
-      const lastPage = pages[pages.length - 1];
-      if (lastPage.length > 1) {
-        const movedRow = lastPage.pop()!;
-        pages.push([movedRow]);
-      } else {
-        pages.push([]);
+      const footerBundleH = summaryH + footerH + 8;
+      const lastPageMaxH = pages.length <= 1 ? firstPageMaxHPx : contPageMaxHPx;
+      if (pages.length > 0 && usedH + footerBundleH > lastPageMaxH) {
+        const lastPage = pages[pages.length - 1];
+        if (lastPage.length > 1) {
+          const movedRow = lastPage.pop()!;
+          pages.push([movedRow]);
+        } else {
+          pages.push([]);
+        }
       }
     }
 
@@ -699,7 +737,7 @@ async function renderLedgerPagesToPdf(
       const isLastSheetPage = pIdx === pages.length - 1;
 
       body.innerHTML = `
-        <div class="pdf-page pdf-landscape" id="render-page">
+        <div class="pdf-page pdf-landscape${compactClass}" id="render-page">
           ${isFirstSheetPage ? headerHtml : ''}
           <table class="official-table print-font-${printFontSizePt}">
             ${buildLedgerColgroupHtml()}
@@ -718,7 +756,7 @@ async function renderLedgerPagesToPdf(
       const pageH = Math.ceil(pageEl.scrollHeight) + 8;
       iframe.style.height = `${pageH}px`;
       const canvas = await captureElementToCanvas(pageEl, pageWPx, embeddedFontCss);
-      const topMarginMm = isFirstSheetPage ? MARGIN_MM : CONTINUATION_TOP_MARGIN_MM;
+      const topMarginMm = isFirstSheetPage ? LEDGER_MARGIN_MM : LEDGER_CONT_TOP_MARGIN_MM;
       addCanvasPageToPdf(pdf, canvas, 'landscape', firstPageFlag, topMarginMm);
       firstPageFlag = false;
     }

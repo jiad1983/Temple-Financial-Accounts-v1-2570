@@ -439,7 +439,11 @@ export function OfficialLedgerSheet({
           !hideToolbar && mobileViewMode === 'cards' ? 'hidden sm:block print:block' : 'block'
         }`}
       >
-        <div className="sheet-paper sheet-landscape thai-official-font min-w-[780px] print:min-w-0">
+        <div
+          className={`sheet-paper sheet-landscape thai-official-font min-w-[780px] print:min-w-0 ${
+            rows.length >= 18 && rows.length <= 21 ? 'compact-fit-21' : ''
+          }`}
+        >
           <div className="mb-2 flex justify-end">
             <span className="sheet-badge">
               {isCash ? 'แบบที่ 1 เงินสด' : 'แบบที่ 2 เงินฝากธนาคาร'}
@@ -515,8 +519,12 @@ export function OfficialLedgerSheet({
                   const abbr = THAI_MONTH_ABBR[r.month] || monthAbbr;
                   const inc = r.income;
                   const exp = r.expense;
+                  const shouldBreakAfter20 = rows.length > 21 && idx === 19;
                   return (
-                    <tr key={`${idx}-${r.day}`}>
+                    <tr
+                      key={`${idx}-${r.day}`}
+                      className={shouldBreakAfter20 ? 'break-after-ledger-row' : undefined}
+                    >
                       <td className="col-fit text-center tabular-nums">{abbr}</td>
                       <td className="col-fit text-center tabular-nums">{r.day}</td>
                       <td className="col-desc">{inc ? inc.desc : ''}</td>
