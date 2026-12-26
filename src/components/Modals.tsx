@@ -141,7 +141,7 @@ export function BankModal({
               required
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
-              placeholder="เช่น วัดพันษี หรือ กองทุนบำรุงวัด"
+              placeholder="เช่น วัดตัวอย่าง หรือ กองทุนบำรุงวัด"
               className="min-h-[44px] w-full rounded-xl border border-[#e0d4d9] bg-[#faf6f8] px-3.5 text-sm focus:border-[#8e3b5b] focus:outline-none dark:border-[#3d2d34] dark:bg-[#2a1f24]"
             />
           </div>

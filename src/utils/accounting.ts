@@ -338,7 +338,7 @@ export const DEFAULT_DEVELOPER_INFO = {
 };
 
 export function getDefaultStore(): AccountingStore {
-  const first = createTempleData('temple-1', 'วัดพันษี', '');
+  const first = createTempleData('temple-1', 'วัดตัวอย่าง', '');
   return { activeTempleId: first.id, temples: [first], developer: { ...DEFAULT_DEVELOPER_INFO } };
 }
 
@@ -507,9 +507,12 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   window.URL.revokeObjectURL(url);
 }
 
-function escapeCsvCell(val: string | number): string {
-  const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+function escapeCsvCell(val: string | number, isNumeric = false): string {
+  let s = String(val ?? '');
+  if (!isNumeric && s !== '-' && /^[ \t\r]*[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
@@ -522,16 +525,16 @@ export function exportTransactionsCsv(
 ): void {
   const header = ['วันที่', 'เดือน', 'พ.ศ.', 'บัญชี', 'ประเภท', 'รายละเอียด', 'ใบเสร็จเลขที่', 'จำนวนเงิน (บาท)'];
   const rows = transactions.map((tx) => [
-    tx.day,
-    tx.month || temple.settings.month,
-    tx.year || temple.settings.year,
-    tx.sourceLabel,
-    tx.type === 'income' ? 'รายรับ' : 'รายจ่าย',
-    tx.desc,
-    tx.receipt || '',
-    tx.type === 'income' ? Number(tx.amount).toFixed(2) : (-Number(tx.amount)).toFixed(2),
+    escapeCsvCell(tx.day, true),
+    escapeCsvCell(tx.month || temple.settings.month),
+    escapeCsvCell(tx.year || temple.settings.year),
+    escapeCsvCell(tx.sourceLabel),
+    escapeCsvCell(tx.type === 'income' ? 'รายรับ' : 'รายจ่าย'),
+    escapeCsvCell(tx.desc),
+    escapeCsvCell(tx.receipt || ''),
+    escapeCsvCell(tx.type === 'income' ? Number(tx.amount).toFixed(2) : (-Number(tx.amount)).toFixed(2), true),
   ]);
-  const csv = '\uFEFF' + [header, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+  const csv = '\uFEFF' + [header.map((h) => escapeCsvCell(h)), ...rows].map((row) => row.join(',')).join('\r\n');
   downloadTextFile(
     `${temple.settings.templeName}-${label}-${temple.settings.month}-${temple.settings.year}.csv`,
     csv,
