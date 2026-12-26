@@ -140,7 +140,8 @@ html.dark .sheet-paper {
 }
 
 table.official-table {
-  width: 100%;
+  width: calc(100% - 2px);
+  margin: 0 auto;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 14px;
@@ -412,13 +413,14 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
 
   .sheet-landscape {
     display: block !important;
+    box-sizing: border-box !important;
     width: 100% !important;
     max-width: none !important;
     min-width: 0 !important;
     min-height: 0 !important;
     height: auto !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 0 1mm !important;
     overflow: visible !important;
     break-after: auto !important;
     page-break-after: auto !important;
@@ -476,6 +478,8 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
   }
 
   table.official-table {
+    width: calc(100% - 2px) !important;
+    margin: 0 auto !important;
     table-layout: fixed !important;
     font-size: 12pt !important;
     line-height: 1.08 !important;

@@ -63,7 +63,9 @@ function buildPdfPrintStyles(): string {
       display: block;
     }
     .pdf-landscape {
+      box-sizing: border-box;
       width: ${Math.round(LANDSCAPE_W_MM * PX_PER_MM)}px;
+      padding: 0 2px;
     }
     .pdf-portrait {
       width: ${Math.round(PORTRAIT_W_MM * PX_PER_MM)}px;
@@ -110,13 +112,13 @@ function buildPdfPrintStyles(): string {
     }
 
     table.official-table {
-      width: 100%;
+      width: calc(100% - 2px);
+      margin: 0 auto;
       table-layout: fixed;
       border-collapse: collapse;
       color: #000000;
       font-size: 12pt;
       line-height: 1.08;
-      margin: 0;
     }
     table.official-table.print-font-14 {
       font-size: 14pt;
