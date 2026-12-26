@@ -31,7 +31,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { AccountingStore, DeveloperInfo, RegistrationStatus, TempleRegistration } from '../types/accounting';
 import { estimateUtf8Bytes, WORKSPACE_LIMIT_BYTES } from '../utils/accounting';
-import { mergeStoresThreeWay } from '../utils/syncMerge';
+import { haveSyncedDataChanges, mergeStoresThreeWay } from '../utils/syncMerge';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -553,7 +553,7 @@ export function subscribeCloudWorkspace(
           meta
         );
       } else {
-        onUpdate(null, meta);
+        onError(new Error('ข้อมูลบนคลาวด์ไม่สมบูรณ์ ระบบระงับการบันทึกทับเพื่อป้องกันข้อมูลสูญหาย'));
       }
     },
     (error) => {
@@ -585,67 +585,92 @@ export async function saveCloudWorkspace(
   let committedStore = cleanStore;
   let committedSizeBytes = initialSizeBytes;
   let wasMerged = false;
+  let createdNewDoc = isNewDoc;
+  let existingServerMs: number | null = null;
+  let skippedWrite = false;
 
   try {
-    if (isNewDoc) {
-      await setDoc(docRef, {
-        ownerId,
-        activeTempleId: cleanStore.activeTempleId,
-        templeCount: cleanStore.temples.length,
-        storeData: cleanStore,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await runTransaction(db, async (tx) => {
-        // Reset per transaction retry so state stays deterministic
-        committedStore = cleanStore;
-        committedSizeBytes = initialSizeBytes;
-        wasMerged = false;
+    await runTransaction(db, async (tx) => {
+      // Reset per transaction retry so state stays deterministic
+      committedStore = cleanStore;
+      committedSizeBytes = initialSizeBytes;
+      wasMerged = false;
+      createdNewDoc = false;
+      existingServerMs = null;
+      skippedWrite = false;
 
-        const snap = await tx.get(docRef);
-        if (!snap.exists()) {
-          tx.set(docRef, {
-            ownerId,
-            activeTempleId: cleanStore.activeTempleId,
-            templeCount: cleanStore.temples.length,
-            storeData: cleanStore,
-            updatedAt: serverTimestamp(),
-          });
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) {
+        createdNewDoc = true;
+        tx.set(docRef, {
+          ownerId,
+          activeTempleId: cleanStore.activeTempleId,
+          templeCount: cleanStore.temples.length,
+          storeData: cleanStore,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+
+      const data = snap.data();
+      const serverMs = readTimestampMs(data.updatedAt);
+      const serverStore = data.storeData as AccountingStore | undefined;
+      existingServerMs = serverMs;
+
+      if (!serverStore || !Array.isArray(serverStore.temples) || serverStore.temples.length === 0) {
+        throw new Error('ข้อมูลเดิมบนคลาวด์ไม่สมบูรณ์ ระบบระงับการบันทึกทับเพื่อป้องกันข้อมูลสูญหาย');
+      }
+
+      const exactRevisionMatch =
+        typeof expectedUpdatedAtMs === 'number' &&
+        typeof serverMs === 'number' &&
+        serverMs === expectedUpdatedAtMs;
+
+      if (!exactRevisionMatch) {
+        // Server revision is newer, pending, or unknown: NEVER blindly overwrite
+        if (!haveSyncedDataChanges(serverStore, cleanStore)) {
+          committedStore = sanitizeStoreForCloud(serverStore);
+          committedSizeBytes = estimateUtf8Bytes(JSON.stringify(committedStore)) + 2048;
+          wasMerged = false;
+          skippedWrite = true;
           return;
         }
 
-        const data = snap.data();
-        const serverMs = readTimestampMs(data.updatedAt);
-        const serverStore = data.storeData as AccountingStore | undefined;
-
-        if (
-          serverStore &&
-          Array.isArray(serverStore.temples) &&
-          serverStore.temples.length > 0 &&
+        // Only trust mergeBase deletions when serverMs is strictly verified newer than expectedUpdatedAtMs
+        const trustedMergeBase =
           typeof expectedUpdatedAtMs === 'number' &&
           typeof serverMs === 'number' &&
           serverMs > expectedUpdatedAtMs
-        ) {
-          // Concurrent edit detected: perform automatic 3-way conflict-free merge
-          const merged = sanitizeStoreForCloud(
-            mergeStoresThreeWay(mergeBase, cleanStore, serverStore)
-          );
-          const mergedSizeBytes = estimateUtf8Bytes(JSON.stringify(merged)) + 2048;
-          if (mergedSizeBytes > WORKSPACE_LIMIT_BYTES) {
-            throw new WorkspaceTooLargeError(mergedSizeBytes);
-          }
-          committedStore = merged;
-          committedSizeBytes = mergedSizeBytes;
-          wasMerged = true;
-        }
+            ? mergeBase
+            : null;
 
-        tx.update(docRef, {
-          activeTempleId: committedStore.activeTempleId,
-          templeCount: committedStore.temples.length,
-          storeData: committedStore,
-          updatedAt: serverTimestamp(),
-        });
+        const merged = sanitizeStoreForCloud(
+          mergeStoresThreeWay(trustedMergeBase, cleanStore, serverStore)
+        );
+        const mergedSizeBytes = estimateUtf8Bytes(JSON.stringify(merged)) + 2048;
+        if (mergedSizeBytes > WORKSPACE_LIMIT_BYTES) {
+          throw new WorkspaceTooLargeError(mergedSizeBytes);
+        }
+        committedStore = merged;
+        committedSizeBytes = mergedSizeBytes;
+        wasMerged = haveSyncedDataChanges(cleanStore, merged);
+      }
+
+      tx.update(docRef, {
+        activeTempleId: committedStore.activeTempleId,
+        templeCount: committedStore.temples.length,
+        storeData: committedStore,
+        updatedAt: serverTimestamp(),
       });
+    });
+
+    if (skippedWrite) {
+      return {
+        updatedAtMs: existingServerMs ?? expectedUpdatedAtMs ?? null,
+        sizeBytes: committedSizeBytes,
+        mergedStore: committedStore,
+        wasMerged: false,
+      };
     }
 
     // Read committed server timestamp once so subsequent saves start from the exact server revision
@@ -660,7 +685,7 @@ export async function saveCloudWorkspace(
     if (error instanceof CloudConflictError || error instanceof WorkspaceTooLargeError) {
       throw error;
     }
-    handleFirestoreError(error, isNewDoc ? OperationType.CREATE : OperationType.UPDATE, path);
+    handleFirestoreError(error, createdNewDoc ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 

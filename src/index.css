@@ -399,11 +399,14 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     border-radius: 0 !important;
     margin: 0 !important;
     min-width: 0 !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
   }
 
   .sheet-scroll-wrap {
     overflow: visible !important;
     padding: 0 !important;
+    margin: 0 !important;
     background: #ffffff !important;
   }
 
@@ -417,6 +420,8 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
     page: ledger_landscape;
   }
 
@@ -429,7 +434,10 @@ table.official-table tr.summary-row-no-left-bottom td.summary-trailing-cell {
     height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
+    line-height: 1.32 !important;
     overflow: visible !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
     page: report_portrait;
   }
 

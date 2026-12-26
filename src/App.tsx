@@ -228,6 +228,8 @@ export default function App() {
   const loadedCloudUidRef = useRef<string | null>(null);
   const offlineHydratedUidRef = useRef<string | null>(null);
   const offlineDirtyAtHydrationRef = useRef(false);
+  const initialSyncErrorRef = useRef<string | null>(null);
+  const storageFullWarnedRef = useRef(false);
   const [globalDeveloper, setGlobalDeveloper] = useState<DeveloperInfo | null>(() => {
     const cached = loadCachedDeveloperInfo();
     return cached ? { ...DEFAULT_DEVELOPER_INFO, ...cached } : null;
@@ -348,6 +350,8 @@ export default function App() {
       loadedCloudUidRef.current = null;
       offlineHydratedUidRef.current = null;
       offlineDirtyAtHydrationRef.current = false;
+      initialSyncErrorRef.current = null;
+      storageFullWarnedRef.current = false;
       cloudExistsRef.current = false;
       lastRemoteUpdatedAtMsRef.current = null;
       lastSyncedStoreRef.current = null;
@@ -513,6 +517,29 @@ export default function App() {
       if (!offlineOnline) {
         pendingSaveRef.current = true;
         setHasPendingSync(true);
+        const savedLocal = saveOfflineWorkspace({
+          uid: user.uid,
+          store: localSnapshot,
+          baseStore: baseSnapshot,
+          updatedAtMs: lastRemoteUpdatedAtMsRef.current,
+          dirty: true,
+          savedAt: Date.now(),
+        });
+        if (!savedLocal && !storageFullWarnedRef.current) {
+          storageFullWarnedRef.current = true;
+          showToast(
+            'พื้นที่จัดเก็บในเบราว์เซอร์เต็ม ไม่สามารถเก็บรายการออฟไลน์ได้ กรุณาสำรองไฟล์ .json และลบ Snapshot เก่าครับ',
+            7000
+          );
+        }
+        setCloudStatus('offline');
+        return 'offline';
+      }
+
+      // Wait for initial server snapshot before flushing automatically so cloud data is merged first
+      if (loadedCloudUidRef.current !== user.uid && initialSyncErrorRef.current !== user.uid) {
+        pendingSaveRef.current = true;
+        setHasPendingSync(true);
         saveOfflineWorkspace({
           uid: user.uid,
           store: localSnapshot,
@@ -521,8 +548,8 @@ export default function App() {
           dirty: true,
           savedAt: Date.now(),
         });
-        setCloudStatus('offline');
-        return 'offline';
+        setCloudStatus('saving');
+        return 'busy';
       }
 
       if (isFlushingCloudRef.current) return 'busy';
@@ -684,7 +711,7 @@ export default function App() {
           isSeedingCloudRef.current = true;
           const reg = myRegistrationRef.current;
           const offlineExisting = loadOfflineWorkspace(user.uid);
-          const seedStore: AccountingStore = offlineExisting?.dirty
+          const seedStore: AccountingStore = offlineExisting?.store
             ? {
                 activeTempleId: offlineExisting.store.activeTempleId,
                 temples: offlineExisting.store.temples.map((t) => normalizeTemplePeriods(t)),
@@ -741,6 +768,7 @@ export default function App() {
           return;
         }
 
+        initialSyncErrorRef.current = null;
         const isInitialLoad = loadedCloudUidRef.current !== user.uid;
         if (isInitialLoad) {
           loadedCloudUidRef.current = user.uid;
@@ -763,8 +791,9 @@ export default function App() {
 
           if (hasDirtyOffline) {
             // Preserve unsynced offline edits across app close/reopen by 3-way merging with cloud
+            // Pass null when no real baseline exists so mergeStoresThreeWay performs a safe 2-way union
             const localCandidate = storeRef.current;
-            const mergeBase = lastSyncedStoreRef.current || offlineRecord?.baseStore || normalizedRemote;
+            const mergeBase = lastSyncedStoreRef.current || offlineRecord?.baseStore || null;
             const merged = mergeStoresThreeWay(mergeBase, localCandidate, normalizedRemote);
             const nextView = preserveLocalView(merged, localCandidate);
             const stillHasLocalDiff = haveSyncedDataChanges(normalizedRemote, merged);
@@ -902,10 +931,15 @@ export default function App() {
       },
       (err) => {
         if (cancelled) return;
+        if (loadedCloudUidRef.current !== user.uid) {
+          initialSyncErrorRef.current = user.uid;
+        }
         setCloudReady(true);
         setCloudStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
         if (isQuotaError(err)) {
           console.warn('Firestore quota exceeded on workspace subscribe');
+        } else if (err.message.includes('ไม่สมบูรณ์')) {
+          showToastRef.current(err.message, 7000);
         }
       }
     );
@@ -922,7 +956,7 @@ export default function App() {
     saveStore(store);
     const hasDiff =
       pendingSaveRef.current || haveSyncedDataChanges(lastSyncedStoreRef.current, store);
-    saveOfflineWorkspace({
+    const savedLocal = saveOfflineWorkspace({
       uid: user.uid,
       store,
       baseStore: lastSyncedStoreRef.current,
@@ -930,7 +964,14 @@ export default function App() {
       dirty: hasDiff,
       savedAt: Date.now(),
     });
-  }, [store, authReady, user, isApprovedAccount, cloudReady]);
+    if (!savedLocal && !storageFullWarnedRef.current) {
+      storageFullWarnedRef.current = true;
+      showToast(
+        'พื้นที่จัดเก็บในเบราว์เซอร์เต็ม แนะนำสำรองไฟล์ .json และลบ Snapshot เก่า พร้อมรอให้ขึ้นคลาวด์สำเร็จก่อนปิดหน้าครับ',
+        7000
+      );
+    }
+  }, [store, authReady, user, isApprovedAccount, cloudReady, showToast]);
 
   // Auto-flush queued offline edits when internet returns or tab regains focus
   useEffect(() => {
@@ -2129,6 +2170,8 @@ export default function App() {
   }, []);
 
   const triggerPrint = useCallback(() => {
+    const isIOSDevice =
+      typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
     try {
       window.print();
     } catch {
@@ -2137,6 +2180,11 @@ export default function App() {
     if (isEmbeddedFrame()) {
       showToast(
         'หน้าต่างตัวอย่างอาจบล็อกระบบพิมพ์ กรุณากด "บันทึก PDF" หรือกด Publish แล้วเปิดใช้งานจากลิงก์จริงครับ',
+        6000
+      );
+    } else if (isIOSDevice) {
+      showToast(
+        'บน iPhone/iPad แนะนำกด "บันทึก PDF" แล้วค่อยพิมพ์ครับ จะไม่มีชื่อแอป/ลิงก์ติดขอบ และจัดหน้า 1 แผ่นได้ตรงเป๊ะ',
         6000
       );
     }

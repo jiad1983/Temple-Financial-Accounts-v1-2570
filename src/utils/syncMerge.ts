@@ -40,7 +40,8 @@ function mergeById<T extends { id: string }>(
   baseList: T[] | undefined,
   localList: T[] | undefined,
   remoteList: T[] | undefined,
-  mergeItem?: (base: T, local: T, remote: T) => T
+  mergeItem?: (base: T, local: T, remote: T) => T,
+  allowDeletions = true
 ): T[] {
   const bArr = Array.isArray(baseList) ? baseList : [];
   const lArr = Array.isArray(localList) ? localList : [];
@@ -81,13 +82,13 @@ function mergeById<T extends { id: string }>(
       // Added on both with same ID
       out.push(mergeItem ? mergeItem(lVal, lVal, rVal) : lVal);
     } else if (inB && !inL && inR && bVal && rVal) {
-      // Deleted locally: honor delete unless remote simultaneously edited this item
-      if (!jsonEq(bVal, rVal)) {
+      // Deleted locally: only honor deletion when a verified base snapshot exists
+      if (!allowDeletions || !jsonEq(bVal, rVal)) {
         out.push(rVal);
       }
     } else if (inB && inL && !inR && bVal && lVal) {
-      // Deleted remotely: honor delete unless local simultaneously edited this item
-      if (!jsonEq(bVal, lVal)) {
+      // Deleted remotely: only honor deletion when a verified base snapshot exists
+      if (!allowDeletions || !jsonEq(bVal, lVal)) {
         out.push(lVal);
       }
     } else if (inB && inL && inR && bVal && lVal && rVal) {
@@ -163,7 +164,8 @@ function mergePeriodRecord(
   base: PeriodRecord | undefined,
   local: PeriodRecord | undefined,
   remote: PeriodRecord | undefined,
-  bankIds: string[]
+  bankIds: string[],
+  allowDeletions = true
 ): PeriodRecord {
   const sample = (local || remote || base)!;
   const fallback: PeriodRecord = createPeriodRecord(
@@ -175,11 +177,17 @@ function mergePeriodRecord(
     {},
     false
   );
-  const b = base || fallback;
+  const b = allowDeletions ? base || fallback : fallback;
   const l = local || b;
   const r = remote || b;
 
-  const cashItems = mergeById(b.cashItems, l.cashItems, r.cashItems, mergeTransactionItem);
+  const cashItems = mergeById(
+    b.cashItems,
+    l.cashItems,
+    r.cashItems,
+    mergeTransactionItem,
+    allowDeletions
+  );
 
   const bankIdSet = new Set<string>(bankIds);
   Object.keys(b.bankItems || {}).forEach((id) => {
@@ -206,7 +214,8 @@ function mergePeriodRecord(
       b.bankItems?.[bId],
       l.bankItems?.[bId],
       r.bankItems?.[bId],
-      mergeTransactionItem
+      mergeTransactionItem,
+      allowDeletions
     );
   });
 
@@ -248,7 +257,12 @@ function periodBalancesOrItemsChanged(a: PeriodRecord | undefined, b: PeriodReco
   return false;
 }
 
-function mergeYears(base: string[] | undefined, local: string[] | undefined, remote: string[] | undefined): string[] {
+function mergeYears(
+  base: string[] | undefined,
+  local: string[] | undefined,
+  remote: string[] | undefined,
+  allowDeletions = true
+): string[] {
   const bSet = new Set(Array.isArray(base) ? base : []);
   const lSet = new Set(Array.isArray(local) ? local : []);
   const rSet = new Set(Array.isArray(remote) ? remote : []);
@@ -257,11 +271,13 @@ function mergeYears(base: string[] | undefined, local: string[] | undefined, rem
   rSet.forEach((y) => result.add(y));
   lSet.forEach((y) => result.add(y));
 
-  // Honor explicit deletion only when removed locally while unchanged remotely, or vice versa
-  bSet.forEach((y) => {
-    if (!lSet.has(y) && rSet.has(y)) result.delete(y);
-    if (!rSet.has(y) && lSet.has(y)) result.delete(y);
-  });
+  // Honor explicit deletion only when a verified base snapshot exists
+  if (allowDeletions) {
+    bSet.forEach((y) => {
+      if (!lSet.has(y) && rSet.has(y)) result.delete(y);
+      if (!rSet.has(y) && lSet.has(y)) result.delete(y);
+    });
+  }
 
   const sorted = Array.from(result).sort((a, b) => Number(a) - Number(b));
   return sorted.length > 0 ? sorted : ['2567', '2568', '2569', '2570'];
@@ -270,9 +286,10 @@ function mergeYears(base: string[] | undefined, local: string[] | undefined, rem
 function mergeBackups(
   base: BackupSnapshot[] | undefined,
   local: BackupSnapshot[] | undefined,
-  remote: BackupSnapshot[] | undefined
+  remote: BackupSnapshot[] | undefined,
+  allowDeletions = true
 ): BackupSnapshot[] {
-  const merged = mergeById(base, local, remote);
+  const merged = mergeById(base, local, remote, undefined, allowDeletions);
   return merged.slice(-MAX_SNAPSHOTS_PER_TEMPLE);
 }
 
@@ -297,23 +314,41 @@ function mergeDeveloperInfo(
 function mergeTempleData(
   baseRaw: TempleData,
   localRaw: TempleData,
-  remoteRaw: TempleData
+  remoteRaw: TempleData,
+  allowDeletions = true
 ): TempleData {
   const base = normalizeTemplePeriods(baseRaw);
   const local = normalizeTemplePeriods(localRaw);
   const remote = normalizeTemplePeriods(remoteRaw);
 
   const settings = mergeSettingsSyncedFields(base.settings, local.settings, remote.settings);
-  const years = mergeYears(base.years, local.years, remote.years);
-  const banks = mergeById(base.banks, local.banks, remote.banks, mergeBankMeta);
+  const years = mergeYears(allowDeletions ? base.years : [], local.years, remote.years, allowDeletions);
+  const banks = mergeById(
+    allowDeletions ? base.banks : [],
+    local.banks,
+    remote.banks,
+    mergeBankMeta,
+    allowDeletions
+  );
   const bankIds = banks.map((b) => b.id);
-  const presets = mergeById<QuickPreset>(base.presets, local.presets, remote.presets);
-  const backups = mergeBackups(base.backups, local.backups, remote.backups);
+  const presets = mergeById<QuickPreset>(
+    allowDeletions ? base.presets : [],
+    local.presets,
+    remote.presets,
+    undefined,
+    allowDeletions
+  );
+  const backups = mergeBackups(
+    allowDeletions ? base.backups : [],
+    local.backups,
+    remote.backups,
+    allowDeletions
+  );
 
   // Merge every period record across base/local/remote
   const allPeriodKeys = Array.from(
     new Set([
-      ...Object.keys(base.periods || {}),
+      ...(allowDeletions ? Object.keys(base.periods || {}) : []),
       ...Object.keys(local.periods || {}),
       ...Object.keys(remote.periods || {}),
     ])
@@ -323,10 +358,10 @@ function mergeTempleData(
   let earliestChangedKey: string | null = null;
 
   for (const key of allPeriodKeys) {
-    const bRec = base.periods?.[key];
+    const bRec = allowDeletions ? base.periods?.[key] : undefined;
     const lRec = local.periods?.[key];
     const rRec = remote.periods?.[key];
-    const mergedRec = mergePeriodRecord(bRec, lRec, rRec, bankIds);
+    const mergedRec = mergePeriodRecord(bRec, lRec, rRec, bankIds, allowDeletions);
     mergedPeriods[key] = mergedRec;
 
     if (
@@ -374,25 +409,28 @@ function mergeTempleData(
 
 /**
  * 3-way conflict-free merge of AccountingStore snapshots.
- * Combines simultaneous edits from multiple devices without losing transactions,
- * banks, settings, or snapshots, and recomputes carry-forward balances cleanly.
+ * When a verified base snapshot exists, honors explicit deletions safely.
+ * When base is null/undefined, performs a strictly non-destructive 2-way union
+ * so records present on either local or remote are never silently dropped.
  */
 export function mergeStoresThreeWay(
   base: AccountingStore | null | undefined,
   local: AccountingStore,
   remote: AccountingStore
 ): AccountingStore {
-  const effectiveBase: AccountingStore = base || remote;
+  const hasBase = Boolean(base && Array.isArray(base.temples) && base.temples.length > 0);
+  const effectiveBase: AccountingStore = hasBase && base ? base : remote;
 
   const normalizedBase = effectiveBase.temples.map((t) => normalizeTemplePeriods(t));
   const normalizedLocal = local.temples.map((t) => normalizeTemplePeriods(t));
   const normalizedRemote = remote.temples.map((t) => normalizeTemplePeriods(t));
 
   const mergedTemples = mergeById(
-    normalizedBase,
+    hasBase ? normalizedBase : [],
     normalizedLocal,
     normalizedRemote,
-    mergeTempleData
+    (b, l, r) => mergeTempleData(b, l, r, hasBase),
+    hasBase
   );
 
   const safeTemples =
