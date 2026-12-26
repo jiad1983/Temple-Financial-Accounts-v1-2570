@@ -1199,6 +1199,19 @@ export default function App() {
     });
   }, []);
 
+  const selectActiveBank = useCallback((bankId: string) => {
+    setStore((prev) => {
+      const idx = prev.temples.findIndex((t) => t.id === prev.activeTempleId);
+      const tIdx = idx >= 0 ? idx : 0;
+      const target = prev.temples[tIdx];
+      if (!target || target.selectedBankId === bankId) return prev;
+      if (!target.banks.some((b) => b.id === bankId)) return prev;
+      const nextTemples = [...prev.temples];
+      nextTemples[tIdx] = { ...target, selectedBankId: bankId };
+      return { ...prev, temples: nextTemples };
+    });
+  }, []);
+
   const switchPeriod = useCallback(
     (nextMonth: string, nextYear: string) => {
       updateActiveTemple((p) => {
@@ -2971,7 +2984,7 @@ export default function App() {
               onOpenTx={openNewTx}
               onNavigate={setActiveTab}
               onSelectBankAndOpenForm={(bankId) => {
-                updateActiveTemple((p) => ({ ...p, selectedBankId: bankId }));
+                selectActiveBank(bankId);
                 setActiveTab('bank');
               }}
               onEditTx={(tx) => openEditTx(tx.source, tx.bankId, tx)}
@@ -3011,7 +3024,7 @@ export default function App() {
               temple={temple}
               isCash={false}
               periodClosed={periodClosed}
-              onSelectBank={(bankId) => updateActiveTemple((p) => ({ ...p, selectedBankId: bankId }))}
+              onSelectBank={selectActiveBank}
               onAddBank={() => {
                 setEditingBank(null);
                 setBankOpen(true);

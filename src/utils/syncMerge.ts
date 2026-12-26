@@ -10,6 +10,7 @@ import type {
   TransactionItem,
 } from '../types/accounting';
 import {
+  calculateLedger,
   cascadeCarryForwardFromPeriod,
   createPeriodRecord,
   getPeriodKey,
@@ -248,12 +249,38 @@ function mergePeriodRecord(
   };
 }
 
-function periodBalancesOrItemsChanged(a: PeriodRecord | undefined, b: PeriodRecord | undefined): boolean {
-  if (!a || !b) return true;
+function periodHasAnyData(rec: PeriodRecord | undefined): boolean {
+  if (!rec) return false;
+  if (Math.abs(Number(rec.openingCash || 0)) > 0.001) return true;
+  if (Object.values(rec.openingBanks || {}).some((v) => Math.abs(Number(v || 0)) > 0.001)) return true;
+  if (Array.isArray(rec.cashItems) && rec.cashItems.length > 0) return true;
+  if (Object.values(rec.bankItems || {}).some((arr) => Array.isArray(arr) && arr.length > 0)) return true;
+  return false;
+}
+
+function periodBalancesOrItemsChanged(
+  a: PeriodRecord | undefined,
+  b: PeriodRecord | undefined,
+  bankIds: string[]
+): boolean {
+  if (!a || !b) return false;
   if (Math.abs(Number(a.openingCash || 0) - Number(b.openingCash || 0)) > 0.001) return true;
-  if (!jsonEq(a.openingBanks || {}, b.openingBanks || {})) return true;
+  const allBankIds = new Set<string>([
+    ...bankIds,
+    ...Object.keys(a.openingBanks || {}),
+    ...Object.keys(b.openingBanks || {}),
+    ...Object.keys(a.bankItems || {}),
+    ...Object.keys(b.bankItems || {}),
+  ]);
+  for (const id of allBankIds) {
+    if (Math.abs(Number(a.openingBanks?.[id] ?? 0) - Number(b.openingBanks?.[id] ?? 0)) > 0.001) {
+      return true;
+    }
+    if (!jsonEq(a.bankItems?.[id] || [], b.bankItems?.[id] || [])) {
+      return true;
+    }
+  }
   if (!jsonEq(a.cashItems || [], b.cashItems || [])) return true;
-  if (!jsonEq(a.bankItems || {}, b.bankItems || {})) return true;
   return false;
 }
 
@@ -366,8 +393,9 @@ function mergeTempleData(
 
     if (
       !earliestChangedKey &&
-      (periodBalancesOrItemsChanged(bRec, mergedRec) ||
-        periodBalancesOrItemsChanged(rRec, mergedRec))
+      ((bRec && periodBalancesOrItemsChanged(bRec, mergedRec, bankIds)) ||
+        (rRec && periodBalancesOrItemsChanged(rRec, mergedRec, bankIds)) ||
+        (!bRec && !rRec && periodHasAnyData(mergedRec)))
     ) {
       earliestChangedKey = key;
     }
@@ -468,25 +496,34 @@ export function preserveLocalView(remote: AccountingStore, local: AccountingStor
     const hasViewPeriod = Boolean(r.periods?.[viewKey]);
     const nextPeriods = { ...r.periods };
     if (!hasViewPeriod) {
-      // Keep the viewed month cleanly seeded from the latest earlier period if remote didn't create it yet
+      // Seed ONLY the missing viewed month from the latest earlier period's closing balance
+      // without cascading over any other existing periods
       const earlierKeys = Object.keys(nextPeriods)
         .filter((k) => k < viewKey)
         .sort();
       const prevRec = earlierKeys.length > 0 ? nextPeriods[earlierKeys[earlierKeys.length - 1]] : null;
       const bankIds = r.banks.map((b) => b.id);
+      const seedCash = prevRec
+        ? Math.round(calculateLedger(prevRec.openingCash, prevRec.cashItems).balance * 100) / 100
+        : 0;
+      const seedBanks = bankIds.map((id) => ({
+        id,
+        opening: prevRec
+          ? Math.round(
+              calculateLedger(prevRec.openingBanks?.[id] ?? 0, prevRec.bankItems?.[id] || []).balance *
+                100
+            ) / 100
+          : 0,
+      }));
       nextPeriods[viewKey] = createPeriodRecord(
         viewMonth,
         viewYear,
-        prevRec ? Number(prevRec.openingCash || 0) : 0,
-        bankIds.map((id) => ({ id, opening: prevRec ? Number(prevRec.openingBanks?.[id] ?? 0) : 0 })),
+        seedCash,
+        seedBanks,
         [],
         {},
         false
       );
-      if (prevRec) {
-        const cascaded = cascadeCarryForwardFromPeriod(nextPeriods, earlierKeys[earlierKeys.length - 1], bankIds);
-        Object.assign(nextPeriods, cascaded.periods);
-      }
     }
 
     const selectedBankId = r.banks.some((b) => b.id === l.selectedBankId)
